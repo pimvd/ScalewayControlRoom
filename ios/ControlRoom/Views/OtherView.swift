@@ -91,7 +91,6 @@ struct OtherView: View {
 
 struct ResourceDetailView: View {
     @Environment(AppModel.self) private var model
-    @State private var showAll = false
     var id: String
 
     var body: some View {
@@ -110,7 +109,7 @@ struct ResourceDetailView: View {
                 }
                 let keyFields = resource.details.filter(\.key)
                 if !keyFields.isEmpty {
-                    Section("Details") { ForEach(keyFields, id: \.self, content: row) }
+                    Section("Details") { ForEach(keyFields, id: \.self) { DetailRow(detail: $0) } }
                 }
                 // Global resources have no regional Cockpit to look in.
                 if resource.cockpitTarget != nil {
@@ -120,13 +119,7 @@ struct ResourceDetailView: View {
                     }
                 }
                 // Everything Scaleway's list says about it, key fields included.
-                if !resource.details.isEmpty {
-                    Section {
-                        DisclosureGroup("All fields (\(resource.details.count))", isExpanded: $showAll) {
-                            ForEach(resource.details, id: \.self, content: row)
-                        }
-                    }
-                }
+                AllFieldsSection(details: resource.details)
             }
             .navigationTitle(resource.name)
             .navigationBarTitleDisplayMode(.inline)
@@ -134,12 +127,6 @@ struct ResourceDetailView: View {
             ProgressView()
         } else {
             ContentUnavailableView("This resource is no longer listed.", systemImage: "square.stack.3d.up")
-        }
-    }
-
-    private func row(_ detail: Detail) -> some View {
-        LabeledContent(detail.label) {
-            Text(detail.value).textSelection(.enabled).multilineTextAlignment(.trailing)
         }
     }
 }

@@ -109,7 +109,12 @@ same split as iOS:
 - Logs: the app lists the project's Cockpit log data sources in the region and
   queries each one's Loki with `{resource_id="<id>"}`, authenticated with the
   IAM secret key (`X-Auth-Token`). Scaleway labels serverless logs that way;
-  the instance guide's Alloy config adds the same label.
+  the instance guide's Alloy config adds the same label. The period is a
+  preset or custom dates. Lines can be filtered by level (error, warning,
+  info, debug, other): `logLevel` reads it from the stream's `level`,
+  `severity` or `detected_level` label, else from the line; with a filter,
+  `logQuery` asks Loki only for lines containing the levels' words, so the
+  200-line limit goes to them, and the screen keeps the ones at those levels.
 - Metrics: the same data sources of type metrics, through their Prometheus API
   (`/prometheus/api/v1/...`). Names are not assumed: the app asks Cockpit for
   the metric names carrying `{resource_id="<id>"}` and shows them as a
@@ -142,8 +147,11 @@ same split as iOS:
   A resource's detail screen shows every field of its list item (`Detail`,
   flattened, readable labels and values, IDs left out): the product's
   `keyFields` in a Details section, all of them in a collapsed "All fields"
-  list. The demo resources are read from Scaleway-like JSON through the same
-  parser.
+  list. Instances and serverless apps have the same "All fields" list (the
+  Swift client reads each list page a second time as plain JSON, because the
+  snake case decoder renames dictionary keys). The demo resources are read
+  from Scaleway-like JSON through the same parser, the demo instances' and
+  apps' fields too.
 - Stop uses `poweroff`, which releases the hypervisor and stops compute
   billing. `stop_in_place` is deliberately not offered. An optional setting
   (`authBeforeActions`, off by default) asks the phone's owner to confirm a

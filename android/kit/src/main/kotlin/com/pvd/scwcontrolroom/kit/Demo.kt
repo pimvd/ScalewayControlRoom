@@ -67,9 +67,9 @@ class DemoClient(private val latency: Long = 300, private val settle: Long = 300
     override suspend fun projectNames(): Map<String, String> =
         mapOf("webshop" to "Webshop", "tooling" to "Tooling", "ml" to "Machine learning")
 
-    override suspend fun logs(target: CockpitTarget, minutes: Int): LogResult {
+    override suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult {
         delay(latency)
-        return LogResult(1, Demo.logs(target.resourceID, Instant.now()))
+        return LogResult(1, Demo.logs(target.resourceID, minOf(to, Instant.now())).filter { it.time >= from })
     }
 
     override suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames {
@@ -110,13 +110,33 @@ object DemoState {
 
 object Demo {
     val servers = listOf(
-        Server("demo-1", "web-prod-1", ServerState.RUNNING, "PRO2-S", Zone.FR_PAR_1, "webshop", listOf("prod")),
-        Server("demo-2", "web-prod-2", ServerState.RUNNING, "PRO2-S", Zone.FR_PAR_2, "webshop", listOf("prod")),
-        Server("demo-3", "staging", ServerState.RUNNING, "DEV1-M", Zone.FR_PAR_1, "webshop", listOf("dev")),
-        Server("demo-4", "ci-runner", ServerState.RUNNING, "GP1-XS", Zone.NL_AMS_1, "tooling", listOf("dev")),
-        Server("demo-5", "gpu-training", ServerState.STOPPED, "L4-1-24G", Zone.FR_PAR_2, "ml", listOf("dev")),
-        Server("demo-6", "old-wordpress", ServerState.STOPPED, "DEV1-S", Zone.NL_AMS_1, "tooling"),
+        server(Server("demo-1", "web-prod-1", ServerState.RUNNING, "PRO2-S", Zone.FR_PAR_1, "webshop", listOf("prod")),
+               "Ubuntu 24.04 Noble Numbat", 50),
+        server(Server("demo-2", "web-prod-2", ServerState.RUNNING, "PRO2-S", Zone.FR_PAR_2, "webshop", listOf("prod")),
+               "Ubuntu 24.04 Noble Numbat", 50),
+        server(Server("demo-3", "staging", ServerState.RUNNING, "DEV1-M", Zone.FR_PAR_1, "webshop", listOf("dev")),
+               "Ubuntu 24.04 Noble Numbat", 40),
+        server(Server("demo-4", "ci-runner", ServerState.RUNNING, "GP1-XS", Zone.NL_AMS_1, "tooling", listOf("dev")),
+               "Debian 12 Bookworm", 150),
+        server(Server("demo-5", "gpu-training", ServerState.STOPPED, "L4-1-24G", Zone.FR_PAR_2, "ml", listOf("dev")),
+               "Ubuntu Jammy GPU OS 12", 125),
+        server(Server("demo-6", "old-wordpress", ServerState.STOPPED, "DEV1-S", Zone.NL_AMS_1, "tooling"), "WordPress", 20),
     )
+
+    /** The fields of a list item like Scaleway's, for the "All fields" list. */
+    private fun details(json: String): List<Detail> = Detail.all(Json.parseToJsonElement(json).jsonObject)
+
+    private fun server(server: Server, image: String, disk: Int): Server {
+        val tags = server.tags.joinToString(", ") { "\"$it\"" }
+        return server.copy(details = details("""
+            {"commercial_type": "${server.commercialType}", "hostname": "${server.name}", "tags": [$tags],
+             "arch": "x86_64", "image": {"name": "$image", "arch": "x86_64"}, "boot_type": "local",
+             "volumes": {"0": {"name": "${server.name}-root", "volume_type": "sbs_volume", "size": ${disk}000000000}},
+             "security_group": {"name": "Default security group"}, "routed_ip_enabled": true, "enable_ipv6": false,
+             "protected": false, "allowed_actions": ["poweroff", "terminate", "reboot", "backup"],
+             "creation_date": "2026-02-10T08:00:00Z", "modification_date": "2026-11-02T14:21:00Z"}
+            """))
+    }
 
     /** Older months a little different, so the history does not look copied. */
     fun monthCosts(period: String): MonthlyCosts {
@@ -228,21 +248,37 @@ object Demo {
         app("demo-f1", "stripe-webhook", ServerlessApp.Kind.FUNCTION, "webshop", 3),
         app("demo-f2", "nightly-report", ServerlessApp.Kind.FUNCTION, "tooling", 1),
         ServerlessApp("demo-j1", "db-backup", ServerlessApp.Kind.JOB, "succeeded", Region.FR_PAR, "tooling", "", 0, 0,
-                      "0 3 * * * (Europe/Paris)"),
+                      "0 3 * * * (Europe/Paris)", details("""
+                          {"image_uri": "rg.fr-par.scw.cloud/tooling/pg-backup:16", "command": "/usr/local/bin/backup.sh",
+                           "cpu_limit": 1000, "memory_limit": 1024, "local_storage_capacity": 5000, "job_timeout": "3600s",
+                           "cron_schedule": {"schedule": "0 3 * * *", "timezone": "Europe/Paris"},
+                           "created_at": "2026-04-02T10:15:00Z", "updated_at": "2026-10-12T08:40:00Z"}
+                          """)),
     )
 
-    private fun app(id: String, name: String, kind: ServerlessApp.Kind, project: String, maxScale: Int) =
-        ServerlessApp(id, name, kind, "ready", Region.FR_PAR, project, "$name-demo.functions.fnc.fr-par.scw.cloud", 0, maxScale)
+    private fun app(id: String, name: String, kind: ServerlessApp.Kind, project: String, maxScale: Int): ServerlessApp {
+        val endpoint = "$name-demo.functions.fnc.fr-par.scw.cloud"
+        val code = if (kind == ServerlessApp.Kind.CONTAINER) {
+            "\"registry_image\": \"rg.fr-par.scw.cloud/$project/$name:1.8.2\", \"port\": 8080, \"cpu_limit\": 1000, \"memory_limit\": 2048"
+        } else {
+            "\"runtime\": \"node22\", \"handler\": \"handler.handle\", \"cpu_limit\": 140, \"memory_limit\": 256"
+        }
+        return ServerlessApp(id, name, kind, "ready", Region.FR_PAR, project, endpoint, 0, maxScale, details = details("""
+            {$code, "min_scale": 0, "max_scale": $maxScale, "privacy": "public",
+             "timeout": "300s", "http_option": "redirected", "sandbox": "v2",
+             "domain_name": "$endpoint", "created_at": "2026-03-02T09:30:00Z"}
+            """))
+    }
 
     private val logLines = listOf(
-        "GET /api/cart 200 18ms",
-        "POST /api/checkout 201 142ms",
-        "GET /api/cart 200 12ms",
-        "payment confirmed for order 10482",
-        "GET /healthz 200 1ms",
-        "POST /api/checkout 402 96ms: card declined",
-        "GET /api/products?page=2 200 31ms",
-        "cache miss for product 8812, loading from database",
+        "INFO GET /api/cart 200 18ms",
+        "INFO POST /api/checkout 201 142ms",
+        "DEBUG cart 7731 has 3 items",
+        "INFO payment confirmed for order 10482",
+        "INFO GET /healthz 200 1ms",
+        "ERROR POST /api/checkout 402 96ms: card declined",
+        "INFO GET /api/products?page=2 200 31ms",
+        "WARN cache miss for product 8812, loading from database",
     )
 
     val metricNames = listOf("cpu_usage_ratio", "http_requests_total", "instances", "memory_usage_bytes")
@@ -270,8 +306,8 @@ object Demo {
      * Serverless apps log; the demo instances do not, so their logs screen
      * shows how to set that up.
      */
-    fun logs(resourceID: String, now: Instant): List<LogLine> {
+    fun logs(resourceID: String, end: Instant): List<LogLine> {
         if (apps.none { it.id == resourceID }) return emptyList()
-        return (0 until 40).map { LogLine(now.minusSeconds(47L * it), logLines[it % logLines.size]) }
+        return (0 until 40).map { LogLine(end.minusSeconds(47L * it), logLines[it % logLines.size]) }
     }
 }

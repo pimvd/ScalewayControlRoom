@@ -67,6 +67,8 @@ data class Server(
     val tags: List<String> = emptyList(),
     val publicIPs: List<String> = emptyList(),
     val created: Instant? = null,
+    /** Every field of its list item, for the "All fields" list. */
+    val details: List<Detail> = emptyList(),
 ) : Identified
 
 data class ServerlessApp(
@@ -81,6 +83,8 @@ data class ServerlessApp(
     val maxScale: Int,
     /** A job's cron schedule with its time zone; empty for the others. */
     val schedule: String = "",
+    /** Every field of its list item, for the "All fields" list. */
+    val details: List<Detail> = emptyList(),
 ) : Identified {
     enum class Kind(val id: String) {
         CONTAINER("container"), FUNCTION("function"), JOB("job");
@@ -109,7 +113,32 @@ data class CockpitTarget(
     val selector: String get() = "{$label=\"$resourceID\"}"
 }
 
-data class LogLine(val time: Instant, val line: String)
+/** How serious a log line is, as far as it says (see [logLevel]). */
+enum class LogLevel {
+    ERROR, WARNING, INFO, DEBUG, OTHER;
+
+    val title: String get() = name.lowercase().replaceFirstChar { it.uppercase() }
+
+    /** The words that name the level in a line or a label. */
+    val words: List<String>
+        get() = when (this) {
+            ERROR -> listOf("error", "err", "fatal", "critical", "crit", "panic", "emerg", "emergency", "severe")
+            WARNING -> listOf("warning", "warn")
+            INFO -> listOf("info", "notice")
+            DEBUG -> listOf("debug", "trace")
+            OTHER -> emptyList()
+        }
+
+    companion object {
+        fun of(word: String): LogLevel? = word.lowercase().let { w -> entries.firstOrNull { w in it.words } }
+    }
+}
+
+data class LogLine(val time: Instant, val line: String, val level: LogLevel) {
+    /** [labels] are the Loki stream's, which may name the level. */
+    constructor(time: Instant, line: String, labels: Map<String, String> = emptyMap()) :
+        this(time, line, logLevel(line, labels))
+}
 
 data class LogResult(
     /** How many log data sources the project has in that region. */
@@ -199,8 +228,12 @@ interface ScalewayClient {
     suspend fun listResources(product: Product, place: String?): List<Resource>
     /** Project ID → name. */
     suspend fun projectNames(): Map<String, String>
-    /** The newest lines of the last [minutes], newest first. */
-    suspend fun logs(target: CockpitTarget, minutes: Int): LogResult
+    /**
+     * The newest lines between [from] and [to], newest first. With [levels],
+     * Loki is asked only for lines that may be at those levels ([logQuery]);
+     * the caller keeps the ones that are.
+     */
+    suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult
     /** Which metrics Cockpit has for the resource in the last [minutes]. */
     suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames
     /** One metric over the last [minutes], oldest first (see [metricQuery]). One series per instance. */

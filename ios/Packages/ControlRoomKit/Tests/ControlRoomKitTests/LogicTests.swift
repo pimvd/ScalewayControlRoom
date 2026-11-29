@@ -187,10 +187,45 @@ final class DemoTests: XCTestCase {
 
     func testServerlessAppsHaveLogsAndInstancesDoNot() async throws {
         let demo = DemoClient(latency: .zero)
-        let app = try await demo.logs(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"), minutes: 60)
-        let instance = try await demo.logs(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-3"), minutes: 60)
+        let hourAgo = Date().addingTimeInterval(-3600)
+        let app = try await demo.logs(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"),
+                                      from: hourAgo, to: Date(), levels: [])
+        let instance = try await demo.logs(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-3"),
+                                           from: hourAgo, to: Date(), levels: [])
         XCTAssertFalse(app.lines.isEmpty)
         XCTAssertTrue(instance.lines.isEmpty)
+        XCTAssertEqual(Set(app.lines.map(\.level)), [.error, .warning, .info, .debug])
+        // A window that ended before the demo's lines has none of them.
+        let earlier = try await demo.logs(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"),
+                                          from: hourAgo.addingTimeInterval(-3600), to: hourAgo, levels: [])
+        XCTAssertEqual(earlier.lines.count, 40)
+        XCTAssertTrue(earlier.lines.allSatisfy { $0.time <= hourAgo })
+    }
+
+    func testDemoInstancesAndAppsHaveAllTheirFields() {
+        XCTAssertTrue(Demo.servers.allSatisfy { $0.details.contains { $0.label == "Image name" } })
+        XCTAssertTrue(Demo.apps.allSatisfy { !$0.details.isEmpty })
+    }
+
+    func testLogLevel() {
+        XCTAssertEqual(logLevel(of: "ERROR POST /api 500"), .error)
+        XCTAssertEqual(logLevel(of: "2026-11-29 [warn] disk almost full"), .warning)
+        XCTAssertEqual(logLevel(of: #"{"severity":"DEBUG","message":"no error here"}"#), .debug)
+        XCTAssertEqual(logLevel(of: "level=info msg=\"retrying after error\""), .info)
+        XCTAssertEqual(logLevel(of: "INFO request failed with a fatal error"), .info)
+        XCTAssertEqual(logLevel(of: "panic: runtime error"), .error)
+        XCTAssertEqual(logLevel(of: "error_count=0 GET /healthz"), .other)
+        XCTAssertEqual(logLevel(of: "GET /healthz 200"), .other)
+        XCTAssertEqual(logLevel(of: "GET /healthz 200", labels: ["level": "WARNING"]), .warning)
+        XCTAssertEqual(logLevel(of: "error", labels: ["detected_level": "unknown"]), .error)
+    }
+
+    func testLogQuery() {
+        let selector = #"{resource_id="r"}"#
+        XCTAssertEqual(logQuery(selector: selector, levels: []), selector)
+        XCTAssertEqual(logQuery(selector: selector, levels: [.error, .other]), selector)
+        XCTAssertEqual(logQuery(selector: selector, levels: [.debug, .warning]),
+                       #"{resource_id="r"} |~ `(?i)\b(warning|warn|debug|trace)\b`"#)
     }
 
     func testDemoInvoicesComeWithAReadablePDF() async throws {

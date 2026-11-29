@@ -185,6 +185,33 @@ public func instanceLabel(_ instance: String) -> String {
     instance.split(separator: "-").last.map(String.init) ?? instance
 }
 
+/// Fields that hold a line's level: "level=warn", `"severity":"ERROR"`.
+private let levelFields: Set = ["level", "lvl", "severity", "loglevel", "log_level"]
+
+/// A log line's level: a `level`, `severity` or `detected_level` label of its
+/// stream, else a level field in the line, else the first level word in it,
+/// else `.other`. Words are letters, digits and underscores, as `\b` in
+/// LogQL sees them.
+public func logLevel(of line: String, labels: [String: String] = [:]) -> LogLevel {
+    for name in ["level", "severity", "detected_level"] {
+        if let value = labels[name], let level = LogLevel(word: value) { return level }
+    }
+    let words = line.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "_") }.map(String.init)
+    for (word, next) in zip(words, words.dropFirst()) where levelFields.contains(word) {
+        if let level = LogLevel(word: next) { return level }
+    }
+    return words.lazy.compactMap { LogLevel(word: $0) }.first ?? .other
+}
+
+/// LogQL for a resource's lines. With levels, only lines that contain one of
+/// their words, so Loki's line limit goes to those; `logLevel` then decides.
+/// "Other" lines contain none, so asking for them narrows nothing.
+public func logQuery(selector: String, levels: Set<LogLevel>) -> String {
+    guard !levels.isEmpty, !levels.contains(.other) else { return selector }
+    let words = LogLevel.allCases.filter(levels.contains).flatMap(\.words)
+    return selector + " |~ `(?i)\\b(" + words.joined(separator: "|") + ")\\b`"
+}
+
 /// About a hundred points over the period, never closer than 15 seconds.
 public func metricStep(minutes: Int) -> Int {
     max(15, minutes * 60 / 100)

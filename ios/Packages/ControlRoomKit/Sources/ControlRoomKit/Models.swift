@@ -50,9 +50,12 @@ public struct Server: Identifiable, Hashable, Sendable {
     public var tags: [String]
     public var publicIPs: [String]
     public var created: Date?
+    /// Every field of its list item, for the "All fields" list.
+    public var details: [Detail]
 
     public init(id: String, name: String, state: ServerState, commercialType: String, zone: Zone,
-                project: String, tags: [String] = [], publicIPs: [String] = [], created: Date? = nil) {
+                project: String, tags: [String] = [], publicIPs: [String] = [], created: Date? = nil,
+                details: [Detail] = []) {
         self.id = id
         self.name = name
         self.state = state
@@ -62,6 +65,7 @@ public struct Server: Identifiable, Hashable, Sendable {
         self.tags = tags
         self.publicIPs = publicIPs
         self.created = created
+        self.details = details
     }
 }
 
@@ -84,9 +88,11 @@ public struct ServerlessApp: Identifiable, Hashable, Sendable {
     public var maxScale: Int
     /// A job's cron schedule with its time zone; empty for the others.
     public var schedule: String
+    /// Every field of its list item, for the "All fields" list.
+    public var details: [Detail]
 
     public init(id: String, name: String, kind: Kind, status: String, region: Region, projectID: String,
-                endpoint: String, minScale: Int, maxScale: Int, schedule: String = "") {
+                endpoint: String, minScale: Int, maxScale: Int, schedule: String = "", details: [Detail] = []) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -97,6 +103,7 @@ public struct ServerlessApp: Identifiable, Hashable, Sendable {
         self.minScale = minScale
         self.maxScale = maxScale
         self.schedule = schedule
+        self.details = details
     }
 
     /// Cockpit labels a job's logs with its definition; their resource_id is
@@ -127,13 +134,40 @@ public struct CockpitTarget: Hashable, Sendable {
     public var selector: String { "{\(label)=\"\(resourceID)\"}" }
 }
 
+/// How serious a log line is, as far as it says (see `logLevel`).
+public enum LogLevel: String, CaseIterable, Sendable, Hashable {
+    case error, warning, info, debug, other
+
+    public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+
+    /// The words that name the level in a line or a label.
+    public var words: [String] {
+        switch self {
+        case .error: ["error", "err", "fatal", "critical", "crit", "panic", "emerg", "emergency", "severe"]
+        case .warning: ["warning", "warn"]
+        case .info: ["info", "notice"]
+        case .debug: ["debug", "trace"]
+        case .other: []
+        }
+    }
+
+    public init?(word: String) {
+        let word = word.lowercased()
+        guard let level = LogLevel.allCases.first(where: { $0.words.contains(word) }) else { return nil }
+        self = level
+    }
+}
+
 public struct LogLine: Hashable, Sendable {
     public var time: Date
     public var line: String
+    public var level: LogLevel
 
-    public init(time: Date, line: String) {
+    /// `labels` are the Loki stream's, which may name the level.
+    public init(time: Date, line: String, labels: [String: String] = [:]) {
         self.time = time
         self.line = line
+        self.level = logLevel(of: line, labels: labels)
     }
 }
 
@@ -300,8 +334,10 @@ public protocol ScalewayClient: Sendable {
     func listResources(_ product: Product, place: String?) async throws -> [Resource]
     /// Project ID → name.
     func projectNames() async throws -> [String: String]
-    /// The newest lines of the last `minutes`, newest first.
-    func logs(target: CockpitTarget, minutes: Int) async throws -> LogResult
+    /// The newest lines between `from` and `to`, newest first. With `levels`,
+    /// Loki is asked only for lines that may be at those levels (`logQuery`);
+    /// the caller keeps the ones that are.
+    func logs(target: CockpitTarget, from: Date, to: Date, levels: Set<LogLevel>) async throws -> LogResult
     /// Which metrics Cockpit has for the resource in the last `minutes`.
     func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames
     /// One metric over the last `minutes`, oldest first (see `metricQuery`).

@@ -203,7 +203,7 @@ public struct Detail: Hashable, Sendable {
     /// objects and lists of objects are walked ("Endpoints 2 IP"), lists of
     /// values joined. IDs and empty values are left out. The key fields come
     /// first in their order, the rest by label.
-    static func all(in item: [String: JSONValue], keyFields: [String]) -> [Detail] {
+    static func all(in item: [String: JSONValue], keyFields: [String] = []) -> [Detail] {
         var found: [(path: [String], value: String)] = []
         func walk(_ value: JSONValue, _ path: [String]) {
             let last = path.last ?? ""

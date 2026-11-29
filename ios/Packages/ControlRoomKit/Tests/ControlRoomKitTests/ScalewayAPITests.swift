@@ -38,9 +38,12 @@ final class ScalewayAPITests: XCTestCase {
               "creation_date": "2026-11-20T09:12:34.567890+00:00"}]}
             """)
         let servers = try await ScalewayAPI(key: key, transport: transport).listServers(zone: .nlAms1)
-        XCTAssertEqual(servers, [Server(id: "1", name: "web", state: .stoppedInPlace, commercialType: "DEV1-S",
-                                        zone: .nlAms1, project: "p", tags: ["prod"], publicIPs: ["51.15.0.1"],
-                                        created: Date(timeIntervalSince1970: 1_795_165_954))])
+        XCTAssertEqual(servers.map { var s = $0; s.details = []; return s },
+                       [Server(id: "1", name: "web", state: .stoppedInPlace, commercialType: "DEV1-S",
+                               zone: .nlAms1, project: "p", tags: ["prod"], publicIPs: ["51.15.0.1"],
+                               created: Date(timeIntervalSince1970: 1_795_165_954))])
+        // Every field for the "All fields" list, by its Scaleway name, not the decoder's.
+        XCTAssertEqual(servers[0].details.map(\.label), ["Commercial type", "Creation date", "Public IPs address", "Tags"])
         XCTAssertEqual(transport.requests.first?.value(forHTTPHeaderField: "X-Auth-Token"), "secret")
         XCTAssertEqual(transport.queries(for: "/instance/v1/zones/nl-ams-1/servers").first?["per_page"], "100")
     }
@@ -250,13 +253,32 @@ final class ScalewayAPITests: XCTestCase {
                                  {"values": [["1700000001000000000", "b"]]}]}}
             """)
         let result = try await ScalewayAPI(key: key, transport: transport)
-            .logs(target: CockpitTarget(projectID: "p", region: .frPar, resourceID: "r1"), minutes: 60)
+            .logs(target: CockpitTarget(projectID: "p", region: .frPar, resourceID: "r1"),
+                  from: Date(timeIntervalSince1970: 1_699_996_400), to: Date(timeIntervalSince1970: 1_700_000_000), levels: [])
         XCTAssertEqual(result.sources, 2)
         XCTAssertEqual(result.lines.prefix(3).map(\.line), ["c", "c", "b"])
         XCTAssertEqual(result.lines.first?.time, Date(timeIntervalSince1970: 1_700_000_002))
         let query = transport.queries(for: "/loki/api/v1/query_range").first!
         XCTAssertEqual(query["query"], #"{resource_id="r1"}"#)
+        XCTAssertEqual(query["start"], "1699996400000000000")
+        XCTAssertEqual(query["end"], "1700000000000000000")
         XCTAssertEqual(transport.queries(for: "/cockpit/v1/regions/fr-par/data-sources").first?["project_id"], "p")
+    }
+
+    func testLogLevelsComeFromTheStreamOrTheLineAndNarrowTheQuery() async throws {
+        let transport = FakeTransport()
+        transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = (200,
+            #"{"data_sources": [{"url": "https://a.logs.cockpit.fr-par.scw.cloud"}]}"#)
+        transport.responses["/loki/api/v1/query_range"] = (200, """
+            {"data": {"result": [{"stream": {"resource_id": "r1", "detected_level": "warn"}, "values": [["1700000002000000000", "slow"]]},
+                                 {"stream": {"resource_id": "r1"}, "values": [["1700000001000000000", "level=error msg=boom"]]}]}}
+            """)
+        let result = try await ScalewayAPI(key: key, transport: transport)
+            .logs(target: CockpitTarget(projectID: "p", region: .frPar, resourceID: "r1"),
+                  from: Date().addingTimeInterval(-3600), to: Date(), levels: [.warning])
+        XCTAssertEqual(result.lines.map(\.level), [.warning, .error])
+        XCTAssertEqual(transport.queries(for: "/loki/api/v1/query_range").first?["query"],
+                       #"{resource_id="r1"} |~ `(?i)\b(warning|warn)\b`"#)
     }
 
     func testJobLogsAreFoundByJobDefinition() async throws {
@@ -266,7 +288,8 @@ final class ScalewayAPITests: XCTestCase {
         transport.responses["/loki/api/v1/query_range"] = (200, #"{"data": {"result": []}}"#)
         let job = ServerlessApp(id: "j1", name: "worker", kind: .job, status: "succeeded", region: .frPar,
                                 projectID: "p", endpoint: "", minScale: 0, maxScale: 0)
-        _ = try await ScalewayAPI(key: key, transport: transport).logs(target: job.cockpitTarget, minutes: 60)
+        _ = try await ScalewayAPI(key: key, transport: transport)
+            .logs(target: job.cockpitTarget, from: Date().addingTimeInterval(-3600), to: Date(), levels: [])
         XCTAssertEqual(transport.queries(for: "/loki/api/v1/query_range").first?["query"], #"{job_definition_id="j1"}"#)
     }
 

@@ -79,6 +79,7 @@ struct ServerlessDetailView: View {
                     }
                     NavigationLink("Logs", value: Destination.logs(.serverless, app.id))
                 }
+                AllFieldsSection(details: app.details)
             }
             .navigationTitle(app.name)
             .navigationBarTitleDisplayMode(.inline)

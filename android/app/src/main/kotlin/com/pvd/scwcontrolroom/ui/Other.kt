@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.pvd.scwcontrolroom.kit.Detail
 import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.ResourceGrouping
@@ -144,13 +143,8 @@ fun ResourceDetailScreen(id: String) {
                 LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.RESOURCE, resource.id)) }
             }
             // Everything Scaleway's list says about it, key fields included.
-            if (resource.details.isNotEmpty()) {
-                Divider()
-                Expandable("All fields (${resource.details.size})") { resource.details.forEach { DetailRow(it) } }
-            }
+            AllFields(resource.details)
         }
     }
 }
 
-@Composable
-private fun DetailRow(detail: Detail) = LabeledRow(detail.label, detail.value, selectable = true)

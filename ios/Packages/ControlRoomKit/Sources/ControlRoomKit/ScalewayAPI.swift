@@ -44,6 +44,10 @@ public struct ScalewayAPI: ScalewayClient {
 
     private func send<T: Decodable>(_ url: URL, method: String = "GET", body: Data? = nil,
                                     decoder: JSONDecoder = ScalewayAPI.decoder) async throws -> T {
+        try decoder.decode(T.self, from: try await data(url, method: method, body: body))
+    }
+
+    private func data(_ url: URL, method: String = "GET", body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
@@ -59,7 +63,7 @@ public struct ScalewayAPI: ScalewayClient {
             let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.message ?? "HTTP \(status)"
             throw APIError(status: status, message: message)
         }
-        return try decoder.decode(T.self, from: data)
+        return data
     }
 
     private func url(_ path: String, _ query: [String: String] = [:], base: URL = ScalewayAPI.base) -> URL {
@@ -94,15 +98,35 @@ public struct ScalewayAPI: ScalewayClient {
         }
     }
 
+    /// `pages`, each item with every field of it for the "All fields" list.
+    /// The typed decoder turns snake case into camel case, dictionary keys
+    /// included, so the fields are read from the same page a second time.
+    private func detailedPages<T: Decodable>(_ path: String, _ query: [String: String],
+                                             _ field: KeyPath<ListResponse<T>, [T]?>, _ name: String,
+                                             pageSizeName: String = "page_size") async throws -> [(T, [Detail])] {
+        try await allPages { page in
+            var query = query
+            query[pageSizeName] = String(Self.pageSize)
+            query["page"] = String(page)
+            let body = try await data(url(path, query))
+            let items = try Self.decoder.decode(ListResponse<T>.self, from: body)[keyPath: field] ?? []
+            let raw = try JSONDecoder().decode([String: JSONValue].self, from: body)[name]?.array ?? []
+            return items.enumerated().map { index, item in
+                (item, raw.indices.contains(index) ? Detail.all(in: raw[index].object ?? [:]) : [])
+            }
+        }
+    }
+
     // MARK: ScalewayClient
 
     public func listServers(zone: Zone) async throws -> [Server] {
-        let servers: [APIServer] = try await allPages { page in
-            let response: ListResponse<APIServer> = try await send(
-                url("instance/v1/zones/\(zone.rawValue)/servers", ["per_page": String(Self.pageSize), "page": String(page)]))
-            return response.servers ?? []
+        let servers: [(APIServer, [Detail])] = try await detailedPages(
+            "instance/v1/zones/\(zone.rawValue)/servers", [:], \.servers, "servers", pageSizeName: "per_page")
+        return servers.map { server, details in
+            var server = server.server
+            server.details = details
+            return server
         }
-        return servers.map(\.server)
     }
 
     public func act(zone: Zone, serverID: String, action: ServerAction) async throws {
@@ -190,19 +214,19 @@ public struct ScalewayAPI: ScalewayClient {
         let path = "\(base)/regions/\(region.rawValue)"
         let organization = ["organization_id": key.organizationID]
         let namespaces: [APINamespace] = try await pages("\(path)/namespaces", organization, \.namespaces)
-        var apps: [APIServerless] = []
+        var apps: [(APIServerless, [Detail])] = []
         if kind == .container {
-            apps = try await pages("\(path)/containers", organization, \.containers)
+            apps = try await detailedPages("\(path)/containers", organization, \.containers, "containers")
         } else {
             for namespace in namespaces {
-                apps += try await pages("\(path)/functions", ["namespace_id": namespace.id], \.functions)
+                apps += try await detailedPages("\(path)/functions", ["namespace_id": namespace.id], \.functions, "functions")
             }
         }
         let projectOf = Dictionary(namespaces.map { ($0.id, $0.projectId) }, uniquingKeysWith: { first, _ in first })
-        return apps.map { a in
+        return apps.map { a, details in
             ServerlessApp(id: a.id, name: a.name, kind: kind, status: a.status, region: region,
                           projectID: projectOf[a.namespaceId] ?? "", endpoint: a.publicEndpoint ?? a.domainName ?? "",
-                          minScale: a.minScale ?? 0, maxScale: a.maxScale ?? 0)
+                          minScale: a.minScale ?? 0, maxScale: a.maxScale ?? 0, details: details)
         }
     }
 
@@ -210,17 +234,17 @@ public struct ScalewayAPI: ScalewayClient {
     /// its own: its status is that of its last run.
     private func serverlessJobs(_ region: Region) async throws -> [ServerlessApp] {
         let path = "serverless-jobs/v1alpha1/regions/\(region.rawValue)"
-        let jobs: [APIJobDefinition] = try await pages("\(path)/job-definitions",
-                                                       ["organization_id": key.organizationID], \.jobDefinitions)
+        let jobs: [(APIJobDefinition, [Detail])] = try await detailedPages(
+            "\(path)/job-definitions", ["organization_id": key.organizationID], \.jobDefinitions, "job_definitions")
         var apps: [ServerlessApp] = []
-        for job in jobs {
+        for (job, details) in jobs {
             let runs: ListResponse<APIJobRun> = try await send(url("\(path)/job-runs", [
                 "job_definition_id": job.id, "order_by": "created_at_desc", "page_size": "1",
             ]))
             let schedule = job.cronSchedule.map { "\($0.schedule) (\($0.timezone))" } ?? ""
             apps.append(ServerlessApp(id: job.id, name: job.name, kind: .job, status: runs.jobRuns?.first?.state ?? "not run yet",
                                       region: region, projectID: job.projectId, endpoint: "", minScale: 0, maxScale: 0,
-                                      schedule: schedule))
+                                      schedule: schedule, details: details))
         }
         return apps
     }
@@ -259,18 +283,18 @@ public struct ScalewayAPI: ScalewayClient {
         return sources.compactMap { URL(string: $0.url) }
     }
 
-    public func logs(target: CockpitTarget, minutes: Int) async throws -> LogResult {
+    public func logs(target: CockpitTarget, from: Date, to: Date, levels: Set<LogLevel>) async throws -> LogResult {
         let sources = try await dataSources(target, type: "logs")
-        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func nanoseconds(_ date: Date) -> String { "\(Int64(date.timeIntervalSince1970 * 1000))000000" }
         var responses: [LokiResponse] = []
         for base in sources {
             responses.append(try await send(url("loki/api/v1/query_range", [
-                "query": target.selector,
-                "start": "\(now - Int64(minutes) * 60_000)000000",
-                "end": "\(now)000000",
+                "query": logQuery(selector: target.selector, levels: levels),
+                "start": nanoseconds(from),
+                "end": nanoseconds(to),
                 "limit": String(Self.logLimit),
                 "direction": "backward",
-            ], base: base)))
+            ], base: base), decoder: JSONDecoder()))
         }
         return LogResult(sources: sources.count, lines: Self.logLines(responses))
     }
@@ -312,10 +336,12 @@ public struct ScalewayAPI: ScalewayClient {
     /// Loki's streams merged into one list, newest first.
     static func logLines(_ responses: [LokiResponse], limit: Int = logLimit) -> [LogLine] {
         responses
-            .flatMap { $0.data.result.flatMap(\.values) }
-            .compactMap { pair -> LogLine? in
-                guard pair.count == 2, let ns = Double(pair[0]) else { return nil }
-                return LogLine(time: Date(timeIntervalSince1970: ns / 1e9), line: pair[1])
+            .flatMap { $0.data.result }
+            .flatMap { stream in
+                stream.values.compactMap { pair -> LogLine? in
+                    guard pair.count == 2, let ns = Double(pair[0]) else { return nil }
+                    return LogLine(time: Date(timeIntervalSince1970: ns / 1e9), line: pair[1], labels: stream.stream ?? [:])
+                }
             }
             .sorted { $0.time > $1.time }
             .prefix(limit)
@@ -494,6 +520,11 @@ struct PrometheusMatrix: Decodable {
 
 struct LokiResponse: Decodable {
     struct Payload: Decodable { var result: [Stream] }
-    struct Stream: Decodable { var values: [[String]] }
+    struct Stream: Decodable {
+        /// The stream's labels, read without the snake case decoder, which
+        /// would rename them.
+        var stream: [String: String]?
+        var values: [[String]]
+    }
     var data: Payload
 }

@@ -87,6 +87,7 @@ fun ServerlessDetailScreen(id: String) {
             // Cockpit keeps logs for jobs, but no metrics.
             if (!job) LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.SERVERLESS, app.id)) }
             LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.SERVERLESS, app.id)) }
+            AllFields(app.details)
         }
     }
 }

@@ -65,19 +65,50 @@ struct CommandBlock: View {
 }
 
 /// From 15 minutes to 30 days: the period of a logs or metrics screen. What a
-/// long period shows depends on how long Cockpit keeps the data.
+/// long period shows depends on how long Cockpit keeps the data. With
+/// `custom`, a last segment picks `PeriodPicker.custom`: dates of one's own.
 struct PeriodPicker: View {
+    static let custom = 0
     @Binding var minutes: Int
+    var custom = false
     private static let ranges = [(label: "15m", minutes: 15), (label: "1h", minutes: 60), (label: "24h", minutes: 1440),
                                  (label: "7d", minutes: 10080), (label: "30d", minutes: 43200)]
 
     var body: some View {
         Picker("Period", selection: $minutes) {
             ForEach(Self.ranges, id: \.minutes) { Text($0.label).tag($0.minutes) }
+            if custom { Image(systemName: "calendar").accessibilityLabel("Custom").tag(Self.custom) }
         }
         .pickerStyle(.segmented)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
+    }
+}
+
+/// Every field of an item's list entry, collapsed: what Scaleway says about it
+/// beyond the summary above.
+struct AllFieldsSection: View {
+    var details: [Detail]
+    @State private var expanded = false
+
+    var body: some View {
+        if !details.isEmpty {
+            Section {
+                DisclosureGroup("All fields (\(details.count))", isExpanded: $expanded) {
+                    ForEach(details, id: \.self) { DetailRow(detail: $0) }
+                }
+            }
+        }
+    }
+}
+
+struct DetailRow: View {
+    var detail: Detail
+
+    var body: some View {
+        LabeledContent(detail.label) {
+            Text(detail.value).textSelection(.enabled).multilineTextAlignment(.trailing)
+        }
     }
 }
 

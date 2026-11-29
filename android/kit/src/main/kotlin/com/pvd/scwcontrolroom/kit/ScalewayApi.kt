@@ -80,14 +80,17 @@ class ScalewayApi(
         fun logLines(responses: List<JsonElement>, limit: Int = LOG_LIMIT): List<LogLine> =
             responses
                 .flatMap { response -> response.obj?.get("data").obj?.arr("result").orEmpty() }
-                .flatMap { stream -> stream.obj?.arr("values").orEmpty() }
-                .mapNotNull { pair ->
-                    val values = (pair as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: return@mapNotNull null
-                    val ns = values.getOrNull(0)?.toBigIntegerOrNull() ?: return@mapNotNull null
-                    if (values.size != 2) return@mapNotNull null
-                    val seconds = ns.divide(1_000_000_000.toBigInteger())
-                    val nanos = ns.mod(1_000_000_000.toBigInteger())
-                    LogLine(Instant.ofEpochSecond(seconds.toLong(), nanos.toLong()), values[1])
+                .flatMap { stream ->
+                    val labels = stream.obj?.get("stream").obj.orEmpty()
+                        .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.content?.let { name to it } }.toMap()
+                    stream.obj?.arr("values").orEmpty().mapNotNull { pair ->
+                        val values = (pair as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: return@mapNotNull null
+                        val ns = values.getOrNull(0)?.toBigIntegerOrNull() ?: return@mapNotNull null
+                        if (values.size != 2) return@mapNotNull null
+                        val seconds = ns.divide(1_000_000_000.toBigInteger())
+                        val nanos = ns.mod(1_000_000_000.toBigInteger())
+                        LogLine(Instant.ofEpochSecond(seconds.toLong(), nanos.toLong()), values[1], labels)
+                    }
                 }
                 .sortedByDescending { it.time }
                 .take(limit)
@@ -154,6 +157,7 @@ class ScalewayApi(
                 tags = s.arr("tags").orEmpty().mapNotNull { (it as? JsonPrimitive)?.content },
                 publicIPs = s.objects("public_ips").mapNotNull { it.str("address") },
                 created = s.str("creation_date")?.let(::parseScalewayDate),
+                details = Detail.all(s),
             )
         }
 
@@ -268,7 +272,7 @@ class ScalewayApi(
                 id = a.str("id").orEmpty(), name = a.str("name").orEmpty(), kind = kind, status = a.str("status").orEmpty(),
                 region = region, projectID = projectOf[a.str("namespace_id")].orEmpty(),
                 endpoint = a.str("public_endpoint") ?: a.str("domain_name") ?: "",
-                minScale = a.int("min_scale") ?: 0, maxScale = a.int("max_scale") ?: 0,
+                minScale = a.int("min_scale") ?: 0, maxScale = a.int("max_scale") ?: 0, details = Detail.all(a),
             )
         }
     }
@@ -290,6 +294,7 @@ class ScalewayApi(
                 id = job.str("id").orEmpty(), name = job.str("name").orEmpty(), kind = ServerlessApp.Kind.JOB,
                 status = runs.firstOrNull()?.str("state") ?: "not run yet", region = region,
                 projectID = job.str("project_id").orEmpty(), endpoint = "", minScale = 0, maxScale = 0, schedule = schedule,
+                details = Detail.all(job),
             )
         }
     }
@@ -324,14 +329,13 @@ class ScalewayApi(
               mapOf("project_id" to target.projectID, "types" to type), "data_sources")
             .mapNotNull { it.str("url") }
 
-    override suspend fun logs(target: CockpitTarget, minutes: Int): LogResult {
+    override suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult {
         val sources = dataSources(target, "logs")
-        val now = System.currentTimeMillis()
         val responses = sources.map { base ->
             send(url("loki/api/v1/query_range", mapOf(
-                "query" to target.selector,
-                "start" to "${now - minutes * 60_000L}000000",
-                "end" to "${now}000000",
+                "query" to logQuery(target.selector, levels),
+                "start" to "${from.toEpochMilli()}000000",
+                "end" to "${to.toEpochMilli()}000000",
                 "limit" to LOG_LIMIT.toString(),
                 "direction" to "backward",
             ), base))

@@ -188,7 +188,7 @@ data class Detail(
          * values joined. IDs and empty values are left out. The key fields come
          * first in their order, the rest by label.
          */
-        fun all(item: JsonObject, keyFields: List<String>): List<Detail> {
+        fun all(item: JsonObject, keyFields: List<String> = emptyList()): List<Detail> {
             val found = mutableListOf<Pair<List<String>, String>>()
             fun walk(value: JsonElement, path: List<String>) {
                 val last = path.lastOrNull().orEmpty()
