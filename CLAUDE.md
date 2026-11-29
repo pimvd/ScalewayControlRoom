@@ -204,7 +204,7 @@ same split as iOS:
 - Rating: Play's in-app review, at the same milestones.
 - The screenshot route is the `screenshotRoute` intent extra.
 - Version: `versionCode` is the commit count, passed as `-PversionCode`;
-  `versionName` is iOS's `MARKETING_VERSION` plus that number (`1.0.57`), so
+  `versionName` is iOS's `MARKETING_VERSION` plus that number (`1.1.60`), so
   every GitHub release has a version Obtainium can compare.
 
 ## Workflows
