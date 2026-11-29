@@ -15,7 +15,7 @@ final class ResourcesTests: XCTestCase {
         let product = Products.all.first { $0.type == "Managed Database" }!
         let found = try await ScalewayAPI(key: key, transport: transport).listResources(product, place: "nl-ams")
         XCTAssertEqual(found, [Resource(id: "db1", name: "psql-prd", type: "Managed Database", status: "ready",
-                                        location: "nl-ams", projectID: "p1")])
+                                        location: "nl-ams", projectID: "p1", hasMetrics: true, hasLogs: true)])
         let query = transport.queries(for: "/rdb/v1/regions/nl-ams/instances").first
         XCTAssertEqual(query?["organization_id"], "org-1")
         XCTAssertEqual(query?["page_size"], "50")
@@ -105,6 +105,34 @@ final class ResourcesTests: XCTestCase {
 
     func testDemoResourcesHaveDetails() {
         XCTAssertTrue(Demo.resources.allSatisfy { !$0.details.isEmpty })
+    }
+
+    func testOnlyProductsThatSendCockpitDataHaveLogsAndMetrics() {
+        func product(_ type: String) -> Product { Products.all.first { $0.type == type }! }
+        XCTAssertEqual(Products.all.filter(\.logs).map(\.type).sorted(), [
+            "Edge Services", "Inference", "Kubernetes", "Load Balancer", "Managed Database", "OpenSearch",
+            "Public Gateway", "RabbitMQ", "Redis", "Secret", "Serverless SQL Database", "Site-to-Site VPN",
+        ])
+        XCTAssertTrue(Products.all.filter(\.logs).allSatisfy(\.metrics))
+        XCTAssertTrue(product("MongoDB").metrics)
+        XCTAssertFalse(product("MongoDB").logs)
+        XCTAssertFalse(product("Flexible IP").metrics || product("Flexible IP").logs)
+
+        let db = Demo.resources.first { $0.id == "demo-r1" }!
+        XCTAssertTrue(db.hasLogs && db.hasMetrics)
+        XCTAssertEqual(db.cockpitTarget, CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-r1"))
+        let ip = Demo.resources.first { $0.id == "demo-r4" }!
+        XCTAssertNil(ip.cockpitTarget)
+        // Edge Services is global; its Cockpit data is in fr-par.
+        let edge = Resource(id: "e1", name: "cdn", type: "Edge Services", status: "ready", location: "global",
+                            projectID: "p", hasMetrics: true, hasLogs: true)
+        XCTAssertEqual(edge.cockpitTarget?.region, .frPar)
+    }
+
+    func testDemoResourcesWithLogsLogAndTheOthersDoNot() {
+        XCTAssertFalse(Demo.logs(for: "demo-r1", end: Date()).isEmpty)  // database
+        XCTAssertFalse(Demo.logs(for: "demo-r5", end: Date()).isEmpty)  // load balancer
+        XCTAssertTrue(Demo.logs(for: "demo-r3", end: Date()).isEmpty)  // block volume
     }
 
     func testTooManyRequestsAreRetried() async throws {

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.ApiException
+import com.pvd.scwcontrolroom.kit.Detail
 import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.ServerState
 import com.pvd.scwcontrolroom.model.AppModel
@@ -215,7 +217,8 @@ fun Divider() = HorizontalDivider(Modifier.padding(start = 16.dp), color = Mater
 /** A choice of a few options, like the iPhone's segmented picker. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, icon: (T) -> ImageVector? = { null },
+                  onSelect: (T) -> Unit) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         options.forEachIndexed { index, option ->
             SegmentedButton(
@@ -223,7 +226,10 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
                 onClick = { onSelect(option) },
                 shape = SegmentedButtonDefaults.itemShape(index, options.size),
                 icon = {},
-            ) { Text(label(option), maxLines = 1) }
+            ) {
+                val vector = icon(option)
+                if (vector != null) Icon(vector, contentDescription = label(option)) else Text(label(option), maxLines = 1)
+            }
         }
     }
 }
@@ -233,10 +239,26 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
  * long period shows depends on how long Cockpit keeps the data.
  */
 @Composable
-fun PeriodPicker(minutes: Int, onSelect: (Int) -> Unit) {
-    val ranges = listOf(15 to "15m", 60 to "1h", 1440 to "24h", 10080 to "7d", 43200 to "30d")
-    Segmented(ranges.map { it.first }, minutes, { m -> ranges.first { it.first == m }.second }, onSelect)
+fun PeriodPicker(minutes: Int, custom: Boolean = false, onSelect: (Int) -> Unit) {
+    val ranges = listOf(15 to "15m", 60 to "1h", 1440 to "24h", 10080 to "7d", 43200 to "30d") +
+        if (custom) listOf(CUSTOM_PERIOD to "Custom") else emptyList()
+    Segmented(ranges.map { it.first }, minutes, { m -> ranges.first { it.first == m }.second },
+              icon = { if (it == CUSTOM_PERIOD) Icons.Filled.DateRange else null }, onSelect = onSelect)
 }
+
+/** The [PeriodPicker] segment for dates of one's own. */
+const val CUSTOM_PERIOD = 0
+
+/** Every field of an item's list entry, collapsed: what Scaleway says about it beyond the summary above. */
+@Composable
+fun AllFields(details: List<Detail>) {
+    if (details.isEmpty()) return
+    Divider()
+    Expandable("All fields (${details.size})") { details.forEach { DetailRow(it) } }
+}
+
+@Composable
+fun DetailRow(detail: Detail) = LabeledRow(detail.label, detail.value, selectable = true)
 
 @Composable
 fun SearchField(query: String, placeholder: String, onChange: (String) -> Unit) {

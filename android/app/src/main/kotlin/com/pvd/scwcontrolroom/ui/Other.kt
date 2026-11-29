@@ -21,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.pvd.scwcontrolroom.kit.Detail
 import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.ResourceGrouping
@@ -137,20 +136,13 @@ fun ResourceDetailScreen(id: String) {
                 SectionHeader("Details")
                 keyFields.forEach { DetailRow(it) }
             }
-            // Global resources have no regional Cockpit to look in.
-            if (resource.cockpitTarget != null) {
-                Divider()
-                LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.RESOURCE, resource.id)) }
-                LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.RESOURCE, resource.id)) }
-            }
+            // Only what Scaleway sends to Cockpit for the product.
+            if (resource.hasMetrics || resource.hasLogs) Divider()
+            if (resource.hasMetrics) LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.RESOURCE, resource.id)) }
+            if (resource.hasLogs) LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.RESOURCE, resource.id)) }
             // Everything Scaleway's list says about it, key fields included.
-            if (resource.details.isNotEmpty()) {
-                Divider()
-                Expandable("All fields (${resource.details.size})") { resource.details.forEach { DetailRow(it) } }
-            }
+            AllFields(resource.details)
         }
     }
 }
 
-@Composable
-private fun DetailRow(detail: Detail) = LabeledRow(detail.label, detail.value, selectable = true)

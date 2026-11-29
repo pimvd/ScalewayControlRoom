@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,7 +20,7 @@ class ResourcesTest {
             {"instances": [{"id": "db1", "name": "psql-prd", "status": "ready", "region": "nl-ams", "project_id": "p1"}]}
             """
         val found = ScalewayApi(key, transport).listResources(product("Managed Database"), "nl-ams")
-        assertEquals(listOf(Resource("db1", "psql-prd", "Managed Database", "ready", "nl-ams", "p1")), found)
+        assertEquals(listOf(Resource("db1", "psql-prd", "Managed Database", "ready", "nl-ams", "p1", hasMetrics = true, hasLogs = true)), found)
         val query = transport.queries("/rdb/v1/regions/nl-ams/instances").first()
         assertEquals("org-1", query["organization_id"])
         assertEquals("50", query["page_size"])
@@ -113,6 +114,33 @@ class ResourcesTest {
 
     @Test fun demoResourcesHaveDetails() {
         assertTrue(Demo.resources.all { it.details.isNotEmpty() })
+    }
+
+    @Test fun onlyProductsThatSendCockpitDataHaveLogsAndMetrics() {
+        fun product(type: String) = Products.all.first { it.type == type }
+        assertEquals(listOf(
+            "Edge Services", "Inference", "Kubernetes", "Load Balancer", "Managed Database", "OpenSearch",
+            "Public Gateway", "RabbitMQ", "Redis", "Secret", "Serverless SQL Database", "Site-to-Site VPN",
+        ), Products.all.filter { it.logs }.map { it.type }.sorted())
+        assertTrue(Products.all.filter { it.logs }.all { it.metrics })
+        assertTrue(product("MongoDB").metrics)
+        assertFalse(product("MongoDB").logs)
+        assertFalse(product("Flexible IP").metrics || product("Flexible IP").logs)
+
+        val db = Demo.resources.first { it.id == "demo-r1" }
+        assertTrue(db.hasLogs && db.hasMetrics)
+        assertEquals(CockpitTarget("webshop", Region.FR_PAR, "demo-r1"), db.cockpitTarget)
+        assertNull(Demo.resources.first { it.id == "demo-r4" }.cockpitTarget)
+        // Edge Services is global; its Cockpit data is in fr-par.
+        val edge = Resource("e1", "cdn", "Edge Services", "ready", "global", "p", hasMetrics = true, hasLogs = true)
+        assertEquals(Region.FR_PAR, edge.cockpitTarget?.region)
+    }
+
+    @Test fun demoResourcesWithLogsLogAndTheOthersDoNot() {
+        val now = java.time.Instant.now()
+        assertFalse(Demo.logs("demo-r1", now).isEmpty()) // database
+        assertFalse(Demo.logs("demo-r5", now).isEmpty()) // load balancer
+        assertTrue(Demo.logs("demo-r3", now).isEmpty()) // block volume
     }
 
     @Test fun tooManyRequestsAreRetried() = runTest {

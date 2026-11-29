@@ -68,9 +68,9 @@ public struct DemoClient: ScalewayClient {
         ["webshop": "Webshop", "tooling": "Tooling", "ml": "Machine learning"]
     }
 
-    public func logs(target: CockpitTarget, minutes: Int) async throws -> LogResult {
+    public func logs(target: CockpitTarget, from: Date, to: Date, levels: Set<LogLevel>) async throws -> LogResult {
         try await Task.sleep(for: latency)
-        return LogResult(sources: 1, lines: Demo.logs(for: target.resourceID, now: Date()))
+        return LogResult(sources: 1, lines: Demo.logs(for: target.resourceID, end: min(to, Date())).filter { $0.time >= from })
     }
 
     public func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames {
@@ -104,19 +104,38 @@ actor DemoState {
 
 public enum Demo {
     static let servers: [Server] = [
-        Server(id: "demo-1", name: "web-prod-1", state: .running, commercialType: "PRO2-S", zone: .frPar1,
-               project: "webshop", tags: ["prod"]),
-        Server(id: "demo-2", name: "web-prod-2", state: .running, commercialType: "PRO2-S", zone: .frPar2,
-               project: "webshop", tags: ["prod"]),
-        Server(id: "demo-3", name: "staging", state: .running, commercialType: "DEV1-M", zone: .frPar1,
-               project: "webshop", tags: ["dev"]),
-        Server(id: "demo-4", name: "ci-runner", state: .running, commercialType: "GP1-XS", zone: .nlAms1,
-               project: "tooling", tags: ["dev"]),
-        Server(id: "demo-5", name: "gpu-training", state: .stopped, commercialType: "L4-1-24G", zone: .frPar2,
-               project: "ml", tags: ["dev"]),
-        Server(id: "demo-6", name: "old-wordpress", state: .stopped, commercialType: "DEV1-S", zone: .nlAms1,
-               project: "tooling"),
+        server(Server(id: "demo-1", name: "web-prod-1", state: .running, commercialType: "PRO2-S", zone: .frPar1,
+                      project: "webshop", tags: ["prod"]), image: "Ubuntu 24.04 Noble Numbat", disk: 50),
+        server(Server(id: "demo-2", name: "web-prod-2", state: .running, commercialType: "PRO2-S", zone: .frPar2,
+                      project: "webshop", tags: ["prod"]), image: "Ubuntu 24.04 Noble Numbat", disk: 50),
+        server(Server(id: "demo-3", name: "staging", state: .running, commercialType: "DEV1-M", zone: .frPar1,
+                      project: "webshop", tags: ["dev"]), image: "Ubuntu 24.04 Noble Numbat", disk: 40),
+        server(Server(id: "demo-4", name: "ci-runner", state: .running, commercialType: "GP1-XS", zone: .nlAms1,
+                      project: "tooling", tags: ["dev"]), image: "Debian 12 Bookworm", disk: 150),
+        server(Server(id: "demo-5", name: "gpu-training", state: .stopped, commercialType: "L4-1-24G", zone: .frPar2,
+                      project: "ml", tags: ["dev"]), image: "Ubuntu Jammy GPU OS 12", disk: 125),
+        server(Server(id: "demo-6", name: "old-wordpress", state: .stopped, commercialType: "DEV1-S", zone: .nlAms1,
+                      project: "tooling"), image: "WordPress", disk: 20),
     ]
+
+    /// The fields of a list item like Scaleway's, for the "All fields" list.
+    private static func details(_ json: String) -> [Detail] {
+        Detail.all(in: try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)))
+    }
+
+    private static func server(_ server: Server, image: String, disk: Int) -> Server {
+        var server = server
+        let tags = server.tags.map { "\"\($0)\"" }.joined(separator: ", ")
+        server.details = details("""
+            {"commercial_type": "\(server.commercialType)", "hostname": "\(server.name)", "tags": [\(tags)],
+             "arch": "x86_64", "image": {"name": "\(image)", "arch": "x86_64"}, "boot_type": "local",
+             "volumes": {"0": {"name": "\(server.name)-root", "volume_type": "sbs_volume", "size": \(disk)000000000}},
+             "security_group": {"name": "Default security group"}, "routed_ip_enabled": true, "enable_ipv6": false,
+             "protected": false, "allowed_actions": ["poweroff", "terminate", "reboot", "backup"],
+             "creation_date": "2026-02-10T08:00:00Z", "modification_date": "2026-11-02T14:21:00Z"}
+            """)
+        return server
+    }
 
     /// Older months a little different, so the history does not look copied.
     static func monthCosts(period: String) -> MonthlyCosts {
@@ -232,24 +251,38 @@ public enum Demo {
         app("demo-f1", "stripe-webhook", .function, "webshop", 3),
         app("demo-f2", "nightly-report", .function, "tooling", 1),
         ServerlessApp(id: "demo-j1", name: "db-backup", kind: .job, status: "succeeded", region: .frPar,
-                      projectID: "tooling", endpoint: "", minScale: 0, maxScale: 0, schedule: "0 3 * * * (Europe/Paris)"),
+                      projectID: "tooling", endpoint: "", minScale: 0, maxScale: 0, schedule: "0 3 * * * (Europe/Paris)",
+                      details: details("""
+                          {"image_uri": "rg.fr-par.scw.cloud/tooling/pg-backup:16", "command": "/usr/local/bin/backup.sh",
+                           "cpu_limit": 1000, "memory_limit": 1024, "local_storage_capacity": 5000, "job_timeout": "3600s",
+                           "cron_schedule": {"schedule": "0 3 * * *", "timezone": "Europe/Paris"},
+                           "created_at": "2026-04-02T10:15:00Z", "updated_at": "2026-10-12T08:40:00Z"}
+                          """)),
     ]
 
     private static func app(_ id: String, _ name: String, _ kind: ServerlessApp.Kind, _ project: String,
                             _ maxScale: Int) -> ServerlessApp {
-        ServerlessApp(id: id, name: name, kind: kind, status: "ready", region: .frPar, projectID: project,
-                      endpoint: "\(name)-demo.functions.fnc.fr-par.scw.cloud", minScale: 0, maxScale: maxScale)
+        let endpoint = "\(name)-demo.functions.fnc.fr-par.scw.cloud"
+        let code = kind == .container
+            ? "\"registry_image\": \"rg.fr-par.scw.cloud/\(project)/\(name):1.8.2\", \"port\": 8080, \"cpu_limit\": 1000, \"memory_limit\": 2048"
+            : "\"runtime\": \"node22\", \"handler\": \"handler.handle\", \"cpu_limit\": 140, \"memory_limit\": 256"
+        return ServerlessApp(id: id, name: name, kind: kind, status: "ready", region: .frPar, projectID: project,
+                             endpoint: endpoint, minScale: 0, maxScale: maxScale, details: details("""
+                                 {\(code), "min_scale": 0, "max_scale": \(maxScale), "privacy": "public",
+                                  "timeout": "300s", "http_option": "redirected", "sandbox": "v2",
+                                  "domain_name": "\(endpoint)", "created_at": "2026-03-02T09:30:00Z"}
+                                 """))
     }
 
     private static let logLines = [
-        "GET /api/cart 200 18ms",
-        "POST /api/checkout 201 142ms",
-        "GET /api/cart 200 12ms",
-        "payment confirmed for order 10482",
-        "GET /healthz 200 1ms",
-        "POST /api/checkout 402 96ms: card declined",
-        "GET /api/products?page=2 200 31ms",
-        "cache miss for product 8812, loading from database",
+        "INFO GET /api/cart 200 18ms",
+        "INFO POST /api/checkout 201 142ms",
+        "DEBUG cart 7731 has 3 items",
+        "INFO payment confirmed for order 10482",
+        "INFO GET /healthz 200 1ms",
+        "ERROR POST /api/checkout 402 96ms: card declined",
+        "INFO GET /api/products?page=2 200 31ms",
+        "WARN cache miss for product 8812, loading from database",
     ]
 
     static let metricNames = ["cpu_usage_ratio", "http_requests_total", "instances", "memory_usage_bytes"]
@@ -273,10 +306,47 @@ public enum Demo {
         }
     }
 
-    /// Serverless apps log; the demo instances do not, so their logs screen
-    /// shows how to set that up.
-    static func logs(for resourceID: String, now: Date) -> [LogLine] {
-        guard apps.contains(where: { $0.id == resourceID }) else { return [] }
-        return (0..<40).map { LogLine(time: now.addingTimeInterval(-47 * Double($0)), line: logLines[$0 % logLines.count]) }
+    /// What the demo's other resources log, by product.
+    private static let resourceLogLines: [String: [String]] = [
+        "Managed Database": [
+            "LOG:  connection authorized: user=shop database=orders SSL enabled",
+            "LOG:  duration: 1532.118 ms  statement: SELECT * FROM orders WHERE status = 'open'",
+            "LOG:  checkpoint complete: wrote 412 buffers (2.5%)",
+            "ERROR:  duplicate key value violates unique constraint \"orders_pkey\"",
+            "LOG:  automatic vacuum of table \"orders.public.cart_items\": index scans: 1",
+            "WARNING:  there is no transaction in progress",
+        ],
+        "Redis": [
+            "* Background saving started by pid 412",
+            "* DB saved on disk",
+            "# WARNING Memory overcommit must be enabled",
+            "* Background saving terminated with success",
+        ],
+        "Load Balancer": [
+            "info: backend server web-2 (10.12.0.7:8080) is up again",
+            "warning: backend server web-2 (10.12.0.7:8080) is down: layer 4 timeout",
+            "info: frontend https: certificate for shop.example.com expires in 21 days",
+            "info: backend server web-1 (10.12.0.6:8080) passed its health check",
+        ],
+        "Secret": [
+            "info: version 3 accessed by application checkout-api",
+            "info: version 3 accessed by application checkout-api",
+            "warning: access denied to version 1 (disabled) for application legacy-cron",
+        ],
+    ]
+
+    /// Serverless apps and the resources whose product logs do; the demo
+    /// instances do not, so their logs screen shows how to set that up.
+    static func logs(for resourceID: String, end: Date) -> [LogLine] {
+        let lines: [String]
+        if apps.contains(where: { $0.id == resourceID }) {
+            lines = logLines
+        } else if let resource = resources.first(where: { $0.id == resourceID && $0.hasLogs }),
+                  let logged = resourceLogLines[resource.type] {
+            lines = logged
+        } else {
+            return []
+        }
+        return (0..<40).map { LogLine(time: end.addingTimeInterval(-47 * Double($0)), line: lines[$0 % lines.count]) }
     }
 }

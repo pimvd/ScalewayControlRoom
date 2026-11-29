@@ -148,6 +148,37 @@ fun isInstanceCount(name: String): Boolean = name.endsWith("instances_total")
 fun isCounter(name: String): Boolean =
     !isInstanceCount(name) && (name.endsWith("_total") || name.endsWith("_count") || name.endsWith("_sum"))
 
+/** Fields that hold a line's level: "level=warn", `"severity":"ERROR"`. */
+private val levelFields = setOf("level", "lvl", "severity", "loglevel", "log_level")
+
+/**
+ * A log line's level: a `level`, `severity` or `detected_level` label of its
+ * stream, else a level field in the line, else the first level word in it,
+ * else [LogLevel.OTHER]. Words are letters, digits and underscores, as `\b`
+ * in LogQL sees them.
+ */
+fun logLevel(line: String, labels: Map<String, String> = emptyMap()): LogLevel {
+    for (name in listOf("level", "severity", "detected_level")) {
+        labels[name]?.let(LogLevel::of)?.let { return it }
+    }
+    val words = line.lowercase().split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotEmpty() }
+    for ((word, next) in words.zipWithNext()) {
+        if (word in levelFields) LogLevel.of(next)?.let { return it }
+    }
+    return words.firstNotNullOfOrNull(LogLevel::of) ?: LogLevel.OTHER
+}
+
+/**
+ * LogQL for a resource's lines. With levels, only lines that contain one of
+ * their words, so Loki's line limit goes to those; [logLevel] then decides.
+ * "Other" lines contain none, so asking for them narrows nothing.
+ */
+fun logQuery(selector: String, levels: Set<LogLevel>): String {
+    if (levels.isEmpty() || LogLevel.OTHER in levels) return selector
+    val words = LogLevel.entries.filter { it in levels }.flatMap { it.words }
+    return selector + " |~ `(?i)\\b(" + words.joinToString("|") + ")\\b`"
+}
+
 /**
  * PromQL for one metric of one resource, one series per instance: the rate
  * per second for a counter, the average for anything else. The instance

@@ -202,8 +202,41 @@ class DemoTest {
 
     @Test fun serverlessAppsHaveLogsAndInstancesDoNot() = runTest {
         val demo = DemoClient(latency = 0)
-        assertFalse(demo.logs(CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), 60).lines.isEmpty())
-        assertTrue(demo.logs(CockpitTarget("webshop", Region.FR_PAR, "demo-3"), 60).lines.isEmpty())
+        val hourAgo = Instant.now().minusSeconds(3600)
+        val app = demo.logs(CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), hourAgo, Instant.now(), emptySet())
+        assertFalse(app.lines.isEmpty())
+        assertTrue(demo.logs(CockpitTarget("webshop", Region.FR_PAR, "demo-3"), hourAgo, Instant.now(), emptySet()).lines.isEmpty())
+        assertEquals(setOf(LogLevel.ERROR, LogLevel.WARNING, LogLevel.INFO, LogLevel.DEBUG), app.lines.map { it.level }.toSet())
+        // A window that ended before the demo's lines has none of them.
+        val earlier = demo.logs(CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), hourAgo.minusSeconds(3600), hourAgo, emptySet())
+        assertEquals(40, earlier.lines.size)
+        assertTrue(earlier.lines.all { it.time <= hourAgo })
+    }
+
+    @Test fun demoInstancesAndAppsHaveAllTheirFields() {
+        assertTrue(Demo.servers.all { s -> s.details.any { it.label == "Image name" } })
+        assertTrue(Demo.apps.all { it.details.isNotEmpty() })
+    }
+
+    @Test fun logLevel() {
+        assertEquals(LogLevel.ERROR, logLevel("ERROR POST /api 500"))
+        assertEquals(LogLevel.WARNING, logLevel("2026-11-29 [warn] disk almost full"))
+        assertEquals(LogLevel.DEBUG, logLevel("""{"severity":"DEBUG","message":"no error here"}"""))
+        assertEquals(LogLevel.INFO, logLevel("level=info msg=\"retrying after error\""))
+        assertEquals(LogLevel.INFO, logLevel("INFO request failed with a fatal error"))
+        assertEquals(LogLevel.ERROR, logLevel("panic: runtime error"))
+        assertEquals(LogLevel.OTHER, logLevel("error_count=0 GET /healthz"))
+        assertEquals(LogLevel.OTHER, logLevel("GET /healthz 200"))
+        assertEquals(LogLevel.WARNING, logLevel("GET /healthz 200", mapOf("level" to "WARNING")))
+        assertEquals(LogLevel.ERROR, logLevel("error", mapOf("detected_level" to "unknown")))
+    }
+
+    @Test fun logQuery() {
+        val selector = """{resource_id="r"}"""
+        assertEquals(selector, logQuery(selector, emptySet()))
+        assertEquals(selector, logQuery(selector, setOf(LogLevel.ERROR, LogLevel.OTHER)))
+        assertEquals("{resource_id=\"r\"} |~ `(?i)\\b(warning|warn|debug|trace)\\b`",
+                     logQuery(selector, setOf(LogLevel.DEBUG, LogLevel.WARNING)))
     }
 
     @Test fun demoInvoicesComeWithAReadablePdf() = runTest {

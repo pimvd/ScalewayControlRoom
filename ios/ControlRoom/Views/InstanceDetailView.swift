@@ -57,6 +57,7 @@ struct InstanceDetailView: View {
                     HStack { ProgressView(); Text("Waiting for Scaleway…").foregroundStyle(.secondary) }
                 }
             }
+            AllFieldsSection(details: server.details)
         }
         .navigationTitle(server.name)
         .navigationBarTitleDisplayMode(.inline)

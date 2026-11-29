@@ -20,7 +20,10 @@ class ScalewayApiTest {
             """
         val servers = ScalewayApi(key, transport).listServers(Zone.NL_AMS_1)
         assertEquals(listOf(Server("1", "web", ServerState.STOPPED_IN_PLACE, "DEV1-S", Zone.NL_AMS_1, "p", listOf("prod"),
-                                   listOf("51.15.0.1"), Instant.ofEpochSecond(1_795_165_954))), servers)
+                                   listOf("51.15.0.1"), Instant.ofEpochSecond(1_795_165_954))),
+                     servers.map { it.copy(details = emptyList()) })
+        // Every field for the "All fields" list.
+        assertEquals(listOf("Commercial type", "Creation date", "Public IPs address", "Tags"), servers[0].details.map { it.label })
         assertEquals("secret", transport.requests.first().headers["X-Auth-Token"])
         assertEquals("100", transport.queries("/instance/v1/zones/nl-ams-1/servers").first()["per_page"])
     }
@@ -223,12 +226,31 @@ class ScalewayApiTest {
             {"data": {"result": [{"values": [["1700000000000000000", "a"], ["1700000002000000000", "c"]]},
                                  {"values": [["1700000001000000000", "b"]]}]}}
             """
-        val result = ScalewayApi(key, transport).logs(CockpitTarget("p", Region.FR_PAR, "r1"), 60)
+        val result = ScalewayApi(key, transport).logs(CockpitTarget("p", Region.FR_PAR, "r1"),
+            Instant.ofEpochSecond(1_699_996_400), Instant.ofEpochSecond(1_700_000_000), emptySet())
         assertEquals(2, result.sources)
         assertEquals(listOf("c", "c", "b"), result.lines.take(3).map { it.line })
         assertEquals(Instant.ofEpochSecond(1_700_000_002), result.lines.first().time)
-        assertEquals("""{resource_id="r1"}""", transport.queries("/loki/api/v1/query_range").first()["query"])
+        val query = transport.queries("/loki/api/v1/query_range").first()
+        assertEquals("""{resource_id="r1"}""", query["query"])
+        assertEquals("1699996400000000000", query["start"])
+        assertEquals("1700000000000000000", query["end"])
         assertEquals("p", transport.queries("/cockpit/v1/regions/fr-par/data-sources").first()["project_id"])
+    }
+
+    @Test fun logLevelsComeFromTheStreamOrTheLineAndNarrowTheQuery() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = 200 to
+            """{"data_sources": [{"url": "https://a.logs.cockpit.fr-par.scw.cloud"}]}"""
+        transport.responses["/loki/api/v1/query_range"] = 200 to """
+            {"data": {"result": [{"stream": {"resource_id": "r1", "detected_level": "warn"}, "values": [["1700000002000000000", "slow"]]},
+                                 {"stream": {"resource_id": "r1"}, "values": [["1700000001000000000", "level=error msg=boom"]]}]}}
+            """
+        val result = ScalewayApi(key, transport).logs(CockpitTarget("p", Region.FR_PAR, "r1"),
+            Instant.now().minusSeconds(3600), Instant.now(), setOf(LogLevel.WARNING))
+        assertEquals(listOf(LogLevel.WARNING, LogLevel.ERROR), result.lines.map { it.level })
+        assertEquals("{resource_id=\"r1\"} |~ `(?i)\\b(warning|warn)\\b`",
+                     transport.queries("/loki/api/v1/query_range").first()["query"])
     }
 
     @Test fun jobLogsAreFoundByJobDefinition() = runTest {
@@ -237,7 +259,7 @@ class ScalewayApiTest {
             """{"data_sources": [{"url": "https://a.logs.cockpit.fr-par.scw.cloud"}]}"""
         transport.responses["/loki/api/v1/query_range"] = 200 to """{"data": {"result": []}}"""
         val job = ServerlessApp("j1", "worker", ServerlessApp.Kind.JOB, "succeeded", Region.FR_PAR, "p", "", 0, 0)
-        ScalewayApi(key, transport).logs(job.cockpitTarget, 60)
+        ScalewayApi(key, transport).logs(job.cockpitTarget, Instant.now().minusSeconds(3600), Instant.now(), emptySet())
         assertEquals("""{job_definition_id="j1"}""", transport.queries("/loki/api/v1/query_range").first()["query"])
     }
 

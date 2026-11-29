@@ -192,6 +192,7 @@ fun InstanceDetailScreen(id: String) {
                     Text("Waiting for Scaleway…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            AllFields(server.details)
         }
     }
 
