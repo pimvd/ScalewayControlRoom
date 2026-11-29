@@ -67,6 +67,42 @@ class DemoClient(private val latency: Long = 300, private val settle: Long = 300
     override suspend fun projectNames(): Map<String, String> =
         mapOf("webshop" to "Webshop", "tooling" to "Tooling", "ml" to "Machine learning")
 
+    override suspend fun jobRuns(region: Region, jobID: String): List<JobRun> {
+        delay(latency)
+        return if (jobID == Demo.BACKUP_JOB) DemoState.runs() else emptyList()
+    }
+
+    override suspend fun jobRun(region: Region, id: String): JobRun {
+        delay(latency)
+        return DemoState.runs().firstOrNull { it.id == id } ?: throw ApiException(404, "Job run not found")
+    }
+
+    override suspend fun startJob(region: Region, jobID: String) {
+        delay(latency)
+        val id = "demo-run-" + java.util.UUID.randomUUID().toString().take(8)
+        val now = Instant.now()
+        DemoState.add(Demo.run(id, "running", now, now))
+        DemoState.scope.launch {
+            delay(settle)
+            DemoState.finish(id, "succeeded")
+        }
+    }
+
+    override suspend fun stopJobRun(region: Region, id: String) {
+        delay(latency)
+        DemoState.finish(id, "interrupted")
+    }
+
+    override suspend fun functionCrons(region: Region, functionID: String): List<FunctionCron> {
+        delay(latency)
+        return if (functionID == "demo-f2") listOf(FunctionCron("every-morning", "0 6 * * *", "ready")) else emptyList()
+    }
+
+    override suspend fun call(endpoint: String): EndpointResponse {
+        delay(latency)
+        return EndpointResponse(200, """{"status": "ok", "handled_at": "${Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)}"}""", 0.142)
+    }
+
     override suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult {
         delay(latency)
         return LogResult(1, Demo.logs(target.resourceID, minOf(to, Instant.now())).filter { it.time >= from })
@@ -92,19 +128,38 @@ class DemoClient(private val latency: Long = 300, private val settle: Long = 300
 object DemoState {
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var servers = Demo.servers
+    /** The backup job's runs, newest first. */
+    private var runs = Demo.jobRuns(Instant.now())
 
     @Synchronized
     fun servers(): List<Server> = servers
+
+    @Synchronized
+    fun runs(): List<JobRun> = runs
 
     @Synchronized
     fun set(id: String, state: ServerState) {
         servers = servers.map { if (it.id == id) it.copy(state = state) else it }
     }
 
+    @Synchronized
+    fun add(run: JobRun) {
+        runs = listOf(run) + runs
+    }
+
+    /** Ends a run that is still going, with [state]. */
+    @Synchronized
+    fun finish(id: String, state: String) {
+        runs = runs.map {
+            if (it.id == id && it.isActive) Demo.run(it.id, state, it.created!!, it.started, Instant.now()) else it
+        }
+    }
+
     /** For tests: start from the initial demo state again. */
     @Synchronized
     fun reset() {
         servers = Demo.servers
+        runs = Demo.jobRuns(Instant.now())
     }
 }
 
@@ -302,6 +357,52 @@ object Demo {
         }
     }
 
+    const val BACKUP_JOB = "demo-j1"
+    /** The run that failed, among the backup job's last ten. */
+    const val FAILED_RUN = "demo-run-3"
+
+    /** The backup job's last ten nightly runs, at 02:00 UTC, one of them failed. */
+    fun jobRuns(now: Instant): List<JobRun> {
+        val day = 86400L
+        var night = now.epochSecond / day * day + 7200
+        if (night > now.epochSecond) night -= day
+        return (0 until 10).map { i ->
+            val created = Instant.ofEpochSecond(night - i * day)
+            val started = created.plusSeconds(4)
+            val failed = "demo-run-$i" == FAILED_RUN
+            run("demo-run-$i", if (failed) "failed" else "succeeded", created, started,
+                started.plusSeconds(if (failed) 31L else 240L + i * 37 % 90),
+                if (failed) 1 else 0,
+                if (failed) "pg_dump: error: connection to server failed: timeout expired" else "")
+        }
+    }
+
+    /** A run read from JSON like Scaleway's, so it has its fields. */
+    fun run(id: String, state: String, created: Instant, started: Instant?, terminated: Instant? = null,
+            exitCode: Int? = null, error: String = ""): JobRun {
+        fun date(name: String, value: Instant?) = value?.let { "\"$name\": \"$it\", " }.orEmpty()
+        val duration = if (started != null && terminated != null) "\"run_duration\": \"${terminated.epochSecond - started.epochSecond}s\", " else ""
+        val json = """
+            {"id": "$id", "state": "$state", ${date("created_at", created)}${date("started_at", started)}${date("terminated_at", terminated)}$duration
+             ${exitCode?.let { "\"exit_code\": $it, " }.orEmpty()}${if (error.isEmpty()) "" else "\"error_message\": \"$error\", "}
+             "job_definition_id": "$BACKUP_JOB", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh"}
+            """
+        return JobRun.parse(Json.parseToJsonElement(json).jsonObject)!!
+    }
+
+    private val runLogLines = listOf(
+        "INFO starting pg_dump of orders",
+        "INFO dumped 1.2 GB in 212 s",
+        "INFO uploading to s3://backups/orders/",
+        "INFO backup complete",
+    )
+
+    private val failedRunLogLines = listOf(
+        "INFO starting pg_dump of orders",
+        "ERROR pg_dump: error: connection to server failed: timeout expired",
+        "ERROR backup failed, exit code 1",
+    )
+
     /** What the demo's other resources log, by product. */
     private val resourceLogLines = mapOf(
         "Managed Database" to listOf(
@@ -336,6 +437,11 @@ object Demo {
      * instances do not, so their logs screen shows how to set that up.
      */
     fun logs(resourceID: String, end: Instant): List<LogLine> {
+        if (resourceID.startsWith("demo-run-")) {
+            // A run's few lines, oldest first, the last one as it ends.
+            val lines = if (resourceID == FAILED_RUN) failedRunLogLines else runLogLines
+            return lines.reversed().mapIndexed { i, line -> LogLine(end.minusSeconds(60L + 20L * i), line) }
+        }
         val lines = if (apps.any { it.id == resourceID }) {
             logLines
         } else {

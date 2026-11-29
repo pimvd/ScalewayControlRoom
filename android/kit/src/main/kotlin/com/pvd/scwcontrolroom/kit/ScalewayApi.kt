@@ -75,6 +75,9 @@ class ScalewayApi(
         const val PAGE_SIZE = 100
         const val LOG_LIMIT = 200
         const val INVOICE_COUNT = 12
+        const val RUN_COUNT = 20
+        /** How much of a function's answer the app shows. */
+        const val BODY_LIMIT = 4000
 
         /** Loki's streams merged into one list, newest first. */
         fun logLines(responses: List<JsonElement>, limit: Int = LOG_LIMIT): List<LogLine> =
@@ -297,6 +300,37 @@ class ScalewayApi(
                 details = Detail.all(job),
             )
         }
+    }
+
+    private fun jobsPath(region: Region) = "serverless-jobs/v1alpha1/regions/${region.id}"
+
+    override suspend fun jobRuns(region: Region, jobID: String): List<JobRun> =
+        send(url("${jobsPath(region)}/job-runs", mapOf(
+            "job_definition_id" to jobID, "order_by" to "created_at_desc", "page_size" to RUN_COUNT.toString(),
+        ))).obj?.objects("job_runs").orEmpty().mapNotNull { JobRun.parse(it) }
+
+    override suspend fun jobRun(region: Region, id: String): JobRun =
+        send(url("${jobsPath(region)}/job-runs/$id")).obj?.let { JobRun.parse(it) }
+            ?: throw ApiException(0, "Scaleway sent a run that could not be read.")
+
+    override suspend fun startJob(region: Region, jobID: String) {
+        send(url("${jobsPath(region)}/job-definitions/$jobID/start"), "POST", "{}")
+    }
+
+    override suspend fun stopJobRun(region: Region, id: String) {
+        send(url("${jobsPath(region)}/job-runs/$id/stop"), "POST", "{}")
+    }
+
+    override suspend fun functionCrons(region: Region, functionID: String): List<FunctionCron> =
+        pages("functions/v1beta1/regions/${region.id}/crons", mapOf("function_id" to functionID), "crons").map {
+            FunctionCron(it.str("name").orEmpty(), it.str("schedule").orEmpty(), it.str("status").orEmpty())
+        }
+
+    override suspend fun call(endpoint: String): EndpointResponse {
+        val url = if ("://" in endpoint) endpoint else "https://$endpoint"
+        val start = System.nanoTime()
+        val response = transport.send(HttpRequest(url))
+        return EndpointResponse(response.status, response.body.take(BODY_LIMIT), (System.nanoTime() - start) / 1e9)
     }
 
     override suspend fun listResources(product: Product, place: String?): List<Resource> {

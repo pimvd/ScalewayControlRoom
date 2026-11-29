@@ -137,6 +137,14 @@ same split as iOS:
   last run's state. Cockpit labels job logs `job_definition_id` (their
   `resource_id` is the run), so `CockpitTarget.label` says which to query. A
   key that may not see serverless (401/403) is left out quietly.
+- Runs: a job's screen lists its latest 20 runs (`job-runs`) and has Run now
+  (`job-definitions/{id}/start`, confirmed first); a run's screen shows how it
+  went, its logs (labelled with the run's ID, over the run's own window) and
+  Stop while it is going. Both keep checking every 5 s while a run is not
+  finished. Scaleway keeps no history of function calls, so a function's
+  screen shows its crons and Run now sends a GET to its endpoint, without the
+  API key, and shows the status and the start of the body. Starting a job
+  needs `ServerlessJobsFullAccess`, which the setup commands do not grant.
 - Other: every product in `Products.all`, in every region or zone (~180
   requests per key, ~9 s), the first time the tab is shown, when the keys
   change, or when pulled. The listing runs in its own task: opening a resource

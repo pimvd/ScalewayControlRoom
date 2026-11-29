@@ -78,6 +78,7 @@ private extension View {
             case .logs(let kind, let id): LogsView(kind: kind, id: id)
             case .metrics(let kind, let id): MetricsView(kind: kind, id: id)
             case .metric(let kind, let id, let name): MetricChartView(kind: kind, id: id, name: name)
+            case .jobRun(let job, let run): JobRunView(jobID: job, runID: run)
             }
         }
     }

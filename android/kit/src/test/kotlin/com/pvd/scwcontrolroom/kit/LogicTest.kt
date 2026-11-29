@@ -121,6 +121,8 @@ class LogicTest {
     }
 
     @Test fun screenshotRoutes() {
+        assertEquals(listOf(Destination.Serverless("demo-j1"), Destination.JobRun("demo-j1", "demo-run-0")),
+                     screenshotDestination("/jobrun?job=demo-j1&id=demo-run-0").second)
         assertEquals(AppTab.INSTANCES, screenshotDestination("/").first)
         assertEquals(AppTab.COSTS, screenshotDestination("/costs").first)
         assertEquals(listOf(Destination.Instance("demo-1")), screenshotDestination("/instance/demo-1").second)
@@ -182,6 +184,41 @@ class LogicTest {
 }
 
 class DemoTest {
+    @Test fun durations() {
+        assertEquals("45 s", formatDuration(45.0))
+        assertEquals("4 min 12 s", formatDuration(252.0))
+        assertEquals("4 min", formatDuration(240.0))
+        assertEquals("1 h 5 min", formatDuration(3900.0))
+    }
+
+    @Test fun theDemoJobRunsAndCanBeStartedAndStopped() = runBlocking {
+        DemoState.reset()
+        val demo = DemoClient(latency = 0, settle = 50)
+        var runs = demo.jobRuns(Region.FR_PAR, "demo-j1")
+        assertEquals(10, runs.size)
+        assertEquals(listOf("demo-run-3"), runs.filter { it.state == "failed" }.map { it.id })
+        val failed = runs.first { it.id == "demo-run-3" }
+        val (from, to) = failed.logWindow()
+        val logs = demo.logs(CockpitTarget("tooling", Region.FR_PAR, failed.id), from, to, emptySet())
+        assertTrue(logs.lines.any { it.level == LogLevel.ERROR })
+        assertTrue(demo.jobRuns(Region.FR_PAR, "demo-f1").isEmpty())
+
+        demo.startJob(Region.FR_PAR, "demo-j1")
+        runs = demo.jobRuns(Region.FR_PAR, "demo-j1")
+        assertEquals(11, runs.size)
+        assertEquals("running", runs[0].state)
+        delay(300)
+        assertEquals("succeeded", demo.jobRun(Region.FR_PAR, runs[0].id).state)
+
+        demo.startJob(Region.FR_PAR, "demo-j1")
+        val running = demo.jobRuns(Region.FR_PAR, "demo-j1")[0]
+        demo.stopJobRun(Region.FR_PAR, running.id)
+        val stopped = demo.jobRun(Region.FR_PAR, running.id)
+        assertEquals("interrupted", stopped.state)
+        assertNotNull(stopped.terminated)
+        DemoState.reset()
+    }
+
     @Test fun stoppingADemoServerSettlesOnStopped() = runBlocking {
         DemoState.reset()
         val demo = DemoClient(latency = 0, settle = 50)

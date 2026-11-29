@@ -102,6 +102,8 @@ final class LogicTests: XCTestCase {
     }
 
     func testScreenshotRoutes() {
+        XCTAssertEqual(screenshotDestination("/jobrun?job=demo-j1&id=demo-run-0").path,
+                       [.serverless("demo-j1"), .jobRun(job: "demo-j1", run: "demo-run-0")])
         XCTAssertEqual(screenshotDestination("/").tab, .instances)
         XCTAssertEqual(screenshotDestination("/costs").tab, .costs)
         XCTAssertEqual(screenshotDestination("/instance/demo-1").path, [.instance("demo-1")])
@@ -163,6 +165,44 @@ final class LogicTests: XCTestCase {
 }
 
 final class DemoTests: XCTestCase {
+    func testDurations() {
+        XCTAssertEqual(formatDuration(45), "45 s")
+        XCTAssertEqual(formatDuration(252), "4 min 12 s")
+        XCTAssertEqual(formatDuration(240), "4 min")
+        XCTAssertEqual(formatDuration(3900), "1 h 5 min")
+    }
+
+    func testTheDemoJobRunsAndCanBeStartedAndStopped() async throws {
+        await DemoState.shared.reset()
+        let demo = DemoClient(latency: .zero, settle: .milliseconds(50))
+        var runs = try await demo.jobRuns(region: .frPar, jobID: "demo-j1")
+        XCTAssertEqual(runs.count, 10)
+        XCTAssertEqual(runs.filter { $0.state == "failed" }.map(\.id), ["demo-run-3"])
+        let failed = runs.first { $0.id == "demo-run-3" }!
+        let window = failed.logWindow()
+        let logs = try await demo.logs(target: CockpitTarget(projectID: "tooling", region: .frPar, resourceID: failed.id),
+                                       from: window.from, to: window.to, levels: [])
+        XCTAssertTrue(logs.lines.contains { $0.level == .error })
+        let otherJob = try await demo.jobRuns(region: .frPar, jobID: "demo-f1")
+        XCTAssertTrue(otherJob.isEmpty)
+
+        try await demo.startJob(region: .frPar, jobID: "demo-j1")
+        runs = try await demo.jobRuns(region: .frPar, jobID: "demo-j1")
+        XCTAssertEqual(runs.count, 11)
+        XCTAssertEqual(runs[0].state, "running")
+        try await Task.sleep(for: .milliseconds(300))
+        let settled = try await demo.jobRun(region: .frPar, id: runs[0].id)
+        XCTAssertEqual(settled.state, "succeeded")
+
+        try await demo.startJob(region: .frPar, jobID: "demo-j1")
+        let running = try await demo.jobRuns(region: .frPar, jobID: "demo-j1")[0]
+        try await demo.stopJobRun(region: .frPar, id: running.id)
+        let stopped = try await demo.jobRun(region: .frPar, id: running.id)
+        XCTAssertEqual(stopped.state, "interrupted")
+        XCTAssertNotNil(stopped.terminated)
+        await DemoState.shared.reset()
+    }
+
     func testStoppingADemoServerSettlesOnStopped() async throws {
         await DemoState.shared.reset()
         let demo = DemoClient(latency: .zero, settle: .milliseconds(50))

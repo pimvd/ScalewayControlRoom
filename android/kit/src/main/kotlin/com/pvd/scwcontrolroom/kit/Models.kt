@@ -1,7 +1,9 @@
 package com.pvd.scwcontrolroom.kit
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.Serializable
 
 /** Something listed by its ID, so several keys' lists can be merged. */
@@ -112,6 +114,60 @@ data class CockpitTarget(
     /** The Loki and Prometheus label selector for the resource. */
     val selector: String get() = "{$label=\"$resourceID\"}"
 }
+
+/** One run of a serverless job. */
+data class JobRun(
+    override val id: String,
+    /** Scaleway's state: queued, running, succeeded, failed, interrupted, … */
+    val state: String,
+    val created: Instant? = null,
+    val started: Instant? = null,
+    val terminated: Instant? = null,
+    val exitCode: Int? = null,
+    val error: String = "",
+    /** Every field of it, for the "All fields" list. */
+    val details: List<Detail> = emptyList(),
+) : Identified {
+    /** Not finished yet: it can be stopped, and the screens keep checking. */
+    val isActive: Boolean
+        get() = state in setOf("initialized", "validated", "queued", "running", "interrupting", "retrying")
+
+    /** How long it ran, or has been running, in seconds. */
+    fun duration(now: Instant = Instant.now()): Double? =
+        started?.let { Duration.between(it, terminated ?: now).toMillis() / 1000.0 }
+
+    /** The window its logs are in, with a minute's margin. */
+    fun logWindow(now: Instant = Instant.now()): Pair<Instant, Instant> {
+        val start = started ?: created ?: now
+        return start.minusSeconds(60) to minOf(now, (terminated ?: now).plusSeconds(60))
+    }
+
+    /** Cockpit labels a run's logs with the run's ID. */
+    fun cockpitTarget(job: ServerlessApp) = CockpitTarget(job.projectID, job.region, id)
+
+    companion object {
+        /** Reads a run as Scaleway lists it. */
+        fun parse(item: JsonObject): JobRun? {
+            val id = item.str("id") ?: return null
+            return JobRun(
+                id = id,
+                state = item.str("state").orEmpty(),
+                created = item.str("created_at")?.let(::parseScalewayDate),
+                started = item.str("started_at")?.let(::parseScalewayDate),
+                terminated = item.str("terminated_at")?.let(::parseScalewayDate),
+                exitCode = item.num("exit_code")?.toInt(),
+                error = item.str("error_message").orEmpty(),
+                details = Detail.all(item),
+            )
+        }
+    }
+}
+
+/** A schedule that calls a serverless function. */
+data class FunctionCron(val name: String, val schedule: String, val status: String)
+
+/** What a function answered when the app called its endpoint. */
+data class EndpointResponse(val status: Int, val body: String, val seconds: Double)
 
 /** How serious a log line is, as far as it says (see [logLevel]). */
 enum class LogLevel {
@@ -224,6 +280,15 @@ interface ScalewayClient {
     /** Commercial type → price per hour. */
     suspend fun hourlyPrices(zone: Zone): Map<String, Double>
     suspend fun listServerless(region: Region): List<ServerlessApp>
+    /** A job's latest runs, newest first. */
+    suspend fun jobRuns(region: Region, jobID: String): List<JobRun>
+    suspend fun jobRun(region: Region, id: String): JobRun
+    /** Starts a run of the job definition. */
+    suspend fun startJob(region: Region, jobID: String)
+    suspend fun stopJobRun(region: Region, id: String)
+    suspend fun functionCrons(region: Region, functionID: String): List<FunctionCron>
+    /** A GET on a function's endpoint, without the API key: it is not Scaleway's to see. */
+    suspend fun call(endpoint: String): EndpointResponse
     /** One product's resources in a region or zone (null: a global product). */
     suspend fun listResources(product: Product, place: String?): List<Resource>
     /** Project ID → name. */

@@ -79,6 +79,11 @@ struct ServerlessDetailView: View {
                     }
                     NavigationLink("Logs", value: Destination.logs(.serverless, app.id))
                 }
+                switch app.kind {
+                case .job: JobRunsSection(listed: listed)
+                case .function: FunctionRunSection(listed: listed)
+                case .container: EmptyView()
+                }
                 AllFieldsSection(details: app.details)
             }
             .navigationTitle(app.name)

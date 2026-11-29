@@ -177,6 +177,7 @@ public enum JSONValue: Decodable, Hashable, Sendable {
     public var string: String? { if case .string(let s) = self, !s.isEmpty { s } else { nil } }
     public var array: [JSONValue]? { if case .array(let a) = self { a } else { nil } }
     public var object: [String: JSONValue]? { if case .object(let o) = self { o } else { nil } }
+    public var number: Double? { if case .number(let n) = self { n } else { nil } }
 }
 
 extension Resource {

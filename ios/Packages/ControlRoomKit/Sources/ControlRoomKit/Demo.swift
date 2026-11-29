@@ -68,6 +68,47 @@ public struct DemoClient: ScalewayClient {
         ["webshop": "Webshop", "tooling": "Tooling", "ml": "Machine learning"]
     }
 
+    public func jobRuns(region: Region, jobID: String) async throws -> [JobRun] {
+        try await Task.sleep(for: latency)
+        return jobID == Demo.backupJob ? await DemoState.shared.runs : []
+    }
+
+    public func jobRun(region: Region, id: String) async throws -> JobRun {
+        try await Task.sleep(for: latency)
+        guard let run = await DemoState.shared.runs.first(where: { $0.id == id }) else {
+            throw APIError(status: 404, message: "Job run not found")
+        }
+        return run
+    }
+
+    public func startJob(region: Region, jobID: String) async throws {
+        try await Task.sleep(for: latency)
+        let id = "demo-run-\(UUID().uuidString.prefix(8).lowercased())"
+        let now = Date()
+        await DemoState.shared.add(Demo.run(id: id, state: "running", created: now, started: now))
+        let settle = self.settle
+        Task {
+            try? await Task.sleep(for: settle)
+            await DemoState.shared.finish(id, "succeeded")
+        }
+    }
+
+    public func stopJobRun(region: Region, id: String) async throws {
+        try await Task.sleep(for: latency)
+        await DemoState.shared.finish(id, "interrupted")
+    }
+
+    public func functionCrons(region: Region, functionID: String) async throws -> [FunctionCron] {
+        try await Task.sleep(for: latency)
+        return functionID == "demo-f2" ? [FunctionCron(name: "every-morning", schedule: "0 6 * * *", status: "ready")] : []
+    }
+
+    public func call(endpoint: String) async throws -> EndpointResponse {
+        try await Task.sleep(for: latency)
+        let time = ISO8601DateFormatter().string(from: Date())
+        return EndpointResponse(status: 200, body: #"{"status": "ok", "handled_at": "\#(time)"}"#, seconds: 0.142)
+    }
+
     public func logs(target: CockpitTarget, from: Date, to: Date, levels: Set<LogLevel>) async throws -> LogResult {
         try await Task.sleep(for: latency)
         return LogResult(sources: 1, lines: Demo.logs(for: target.resourceID, end: min(to, Date())).filter { $0.time >= from })
@@ -93,13 +134,27 @@ public struct DemoClient: ScalewayClient {
 actor DemoState {
     static let shared = DemoState()
     var servers = Demo.servers
+    /// The backup job's runs, newest first.
+    var runs = Demo.jobRuns(now: Date())
 
     func set(_ id: String, _ state: ServerState) {
         if let index = servers.firstIndex(where: { $0.id == id }) { servers[index].state = state }
     }
 
+    func add(_ run: JobRun) { runs.insert(run, at: 0) }
+
+    /// Ends a run that is still going, with `state`.
+    func finish(_ id: String, _ state: String) {
+        guard let index = runs.firstIndex(where: { $0.id == id }), runs[index].isActive else { return }
+        let run = runs[index]
+        runs[index] = Demo.run(id: run.id, state: state, created: run.created!, started: run.started, terminated: Date())
+    }
+
     /// For tests: start from the initial demo state again.
-    func reset() { servers = Demo.servers }
+    func reset() {
+        servers = Demo.servers
+        runs = Demo.jobRuns(now: Date())
+    }
 }
 
 public enum Demo {
@@ -306,6 +361,53 @@ public enum Demo {
         }
     }
 
+    static let backupJob = "demo-j1"
+    /// The run that failed, among the backup job's last ten.
+    static let failedRun = "demo-run-3"
+
+    /// The backup job's last ten nightly runs, at 02:00 UTC, one of them failed.
+    static func jobRuns(now: Date) -> [JobRun] {
+        let day = 86400.0
+        var night = (now.timeIntervalSince1970 / day).rounded(.down) * day + 7200
+        if night > now.timeIntervalSince1970 { night -= day }
+        return (0..<10).map { i in
+            let created = Date(timeIntervalSince1970: night - Double(i) * day)
+            let started = created.addingTimeInterval(4)
+            let failed = "demo-run-\(i)" == failedRun
+            return run(id: "demo-run-\(i)", state: failed ? "failed" : "succeeded", created: created, started: started,
+                       terminated: started.addingTimeInterval(failed ? 31 : Double(240 + i * 37 % 90)),
+                       exitCode: failed ? 1 : 0,
+                       error: failed ? "pg_dump: error: connection to server failed: timeout expired" : "")
+        }
+    }
+
+    /// A run read from JSON like Scaleway's, so it has its fields.
+    static func run(id: String, state: String, created: Date, started: Date?, terminated: Date? = nil,
+                    exitCode: Int? = nil, error: String = "") -> JobRun {
+        let format = ISO8601DateFormatter()
+        func date(_ name: String, _ value: Date?) -> String { value.map { #""\#(name)": "\#(format.string(from: $0))", "# } ?? "" }
+        let duration = started.flatMap { start in terminated.map { "\"run_duration\": \"\(Int($0.timeIntervalSince(start)))s\", " } } ?? ""
+        let json = """
+            {"id": "\(id)", "state": "\(state)", \(date("created_at", created))\(date("started_at", started))\(date("terminated_at", terminated))\(duration)
+             \(exitCode.map { "\"exit_code\": \($0), " } ?? "")\(error.isEmpty ? "" : "\"error_message\": \"\(error)\", ")
+             "job_definition_id": "\(backupJob)", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh"}
+            """
+        return JobRun(try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)))!
+    }
+
+    private static let runLogLines = [
+        "INFO starting pg_dump of orders",
+        "INFO dumped 1.2 GB in 212 s",
+        "INFO uploading to s3://backups/orders/",
+        "INFO backup complete",
+    ]
+
+    private static let failedRunLogLines = [
+        "INFO starting pg_dump of orders",
+        "ERROR pg_dump: error: connection to server failed: timeout expired",
+        "ERROR backup failed, exit code 1",
+    ]
+
     /// What the demo's other resources log, by product.
     private static let resourceLogLines: [String: [String]] = [
         "Managed Database": [
@@ -338,6 +440,11 @@ public enum Demo {
     /// Serverless apps and the resources whose product logs do; the demo
     /// instances do not, so their logs screen shows how to set that up.
     static func logs(for resourceID: String, end: Date) -> [LogLine] {
+        if resourceID.hasPrefix("demo-run-") {
+            // A run's few lines, oldest first, the last one as it ends.
+            let lines = resourceID == failedRun ? failedRunLogLines : runLogLines
+            return lines.reversed().enumerated().map { LogLine(time: end.addingTimeInterval(-60 - 20 * Double($0)), line: $1) }
+        }
         let lines: [String]
         if apps.contains(where: { $0.id == resourceID }) {
             lines = logLines
