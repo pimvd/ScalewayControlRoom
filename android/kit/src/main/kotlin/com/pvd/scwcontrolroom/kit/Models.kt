@@ -122,7 +122,7 @@ enum class LogLevel {
     /** The words that name the level in a line or a label. */
     val words: List<String>
         get() = when (this) {
-            ERROR -> listOf("error", "err", "fatal", "critical", "crit", "panic", "emerg", "emergency", "severe")
+            ERROR -> listOf("error", "err", "fatal", "critical", "crit", "panic", "emerg", "emergency", "alert", "severe")
             WARNING -> listOf("warning", "warn")
             INFO -> listOf("info", "notice")
             DEBUG -> listOf("debug", "trace")

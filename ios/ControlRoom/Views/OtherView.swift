@@ -111,11 +111,15 @@ struct ResourceDetailView: View {
                 if !keyFields.isEmpty {
                     Section("Details") { ForEach(keyFields, id: \.self) { DetailRow(detail: $0) } }
                 }
-                // Global resources have no regional Cockpit to look in.
-                if resource.cockpitTarget != nil {
+                // Only what Scaleway sends to Cockpit for the product.
+                if resource.hasMetrics || resource.hasLogs {
                     Section {
-                        NavigationLink("Metrics", value: Destination.metrics(.resource, resource.id))
-                        NavigationLink("Logs", value: Destination.logs(.resource, resource.id))
+                        if resource.hasMetrics {
+                            NavigationLink("Metrics", value: Destination.metrics(.resource, resource.id))
+                        }
+                        if resource.hasLogs {
+                            NavigationLink("Logs", value: Destination.logs(.resource, resource.id))
+                        }
                     }
                 }
                 // Everything Scaleway's list says about it, key fields included.

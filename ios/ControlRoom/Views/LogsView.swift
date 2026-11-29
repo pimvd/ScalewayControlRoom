@@ -74,7 +74,7 @@ struct LogsView: View {
                     InstanceCockpitSetupView(server: server, what: "logs")
                 } else {
                     Text(kind == .resource
-                         ? "No logs in this period. Scaleway sends the logs of its managed products to Cockpit by itself, where the product has any."
+                         ? "No logs in this period. Scaleway sends this product's logs to Cockpit by itself; some, like Load Balancer access logs, have to be turned on first."
                          : "No logs in this period. Everything the app writes to standard output and standard error shows up here, as Scaleway sends serverless logs to Cockpit by itself.")
                         .foregroundStyle(.secondary)
                 }

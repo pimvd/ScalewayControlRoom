@@ -143,7 +143,7 @@ public enum LogLevel: String, CaseIterable, Sendable, Hashable {
     /// The words that name the level in a line or a label.
     public var words: [String] {
         switch self {
-        case .error: ["error", "err", "fatal", "critical", "crit", "panic", "emerg", "emergency", "severe"]
+        case .error: ["error", "err", "fatal", "critical", "crit", "panic", "emerg", "emergency", "alert", "severe"]
         case .warning: ["warning", "warn"]
         case .info: ["info", "notice"]
         case .debug: ["debug", "trace"]

@@ -55,7 +55,7 @@ echo &quot;Organization ID: $ORG&quot;</code></pre>
 
   <h2>Logs and metrics</h2>
 
-  <p><strong>Serverless containers and functions</strong> send their logs and metrics to Cockpit by themselves, <strong>jobs</strong> their logs. Open the app in the Serverless tab and tap <em>Logs</em> or <em>Metrics</em>. The app lists every metric Cockpit has for the app and charts the one you tap; counters are shown as a rate per second. Logs cover a period you pick or dates of your own, and can be filtered by level (error, warning, info, debug), which the app reads from the line.</p>
+  <p><strong>Serverless containers and functions</strong> send their logs and metrics to Cockpit by themselves, <strong>jobs</strong> their logs. Open the app in the Serverless tab and tap <em>Logs</em> or <em>Metrics</em>. The app lists every metric Cockpit has for the app and charts the one you tap; counters are shown as a rate per second. Databases, Redis, OpenSearch, Kubernetes, Load Balancers, Public Gateways, Site-to-Site VPN, RabbitMQ, Secret Manager, Edge Services and dedicated inference deployments have logs too, in the Other tab. Logs cover a period you pick or dates of your own, and can be filtered by level (error, warning, info, debug), which the app reads from the line.</p>
 
   <p><strong>Instances</strong> do not. An agent on the instance has to push them to Cockpit; once it does, they show up in the app. The quickest way: open the instance in the app and tap <em>Logs</em> or <em>Metrics</em>. It shows three blocks of commands, filled in for that instance, each with a Copy button:</p>
   <ol>

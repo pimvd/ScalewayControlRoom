@@ -137,13 +137,17 @@ same split as iOS:
   last run's state. Cockpit labels job logs `job_definition_id` (their
   `resource_id` is the run), so `CockpitTarget.label` says which to query. A
   key that may not see serverless (401/403) is left out quietly.
-- Other: every product in `Products.all`, in every region or zone (~170
+- Other: every product in `Products.all`, in every region or zone (~180
   requests per key, ~9 s), the first time the tab is shown, when the keys
   change, or when pulled. The listing runs in its own task: opening a resource
   cancels the view's task, and a cancelled listing would replace the list
   with the part that had loaded. Scaleway answers
   bursts with 429: `send` retries, `listResources` keeps 6 in flight. Object
   Storage is missing: buckets need the S3 API and an access key.
+  A product's `metrics` and `logs` say what Scaleway sends to Cockpit for it
+  by itself (its product integration table); the detail screen offers only
+  those links. Edge Services is global; its Cockpit data is looked for in
+  fr-par.
   A resource's detail screen shows every field of its list item (`Detail`,
   flattened, readable labels and values, IDs left out): the product's
   `keyFields` in a Details section, all of them in a collapsed "All fields"

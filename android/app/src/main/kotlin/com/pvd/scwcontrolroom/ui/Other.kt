@@ -136,12 +136,10 @@ fun ResourceDetailScreen(id: String) {
                 SectionHeader("Details")
                 keyFields.forEach { DetailRow(it) }
             }
-            // Global resources have no regional Cockpit to look in.
-            if (resource.cockpitTarget != null) {
-                Divider()
-                LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.RESOURCE, resource.id)) }
-                LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.RESOURCE, resource.id)) }
-            }
+            // Only what Scaleway sends to Cockpit for the product.
+            if (resource.hasMetrics || resource.hasLogs) Divider()
+            if (resource.hasMetrics) LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.RESOURCE, resource.id)) }
+            if (resource.hasLogs) LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.RESOURCE, resource.id)) }
             // Everything Scaleway's list says about it, key fields included.
             AllFields(resource.details)
         }

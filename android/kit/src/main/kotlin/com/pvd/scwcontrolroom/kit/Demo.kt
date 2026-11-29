@@ -302,12 +302,45 @@ object Demo {
         }
     }
 
+    /** What the demo's other resources log, by product. */
+    private val resourceLogLines = mapOf(
+        "Managed Database" to listOf(
+            "LOG:  connection authorized: user=shop database=orders SSL enabled",
+            "LOG:  duration: 1532.118 ms  statement: SELECT * FROM orders WHERE status = 'open'",
+            "LOG:  checkpoint complete: wrote 412 buffers (2.5%)",
+            "ERROR:  duplicate key value violates unique constraint \"orders_pkey\"",
+            "LOG:  automatic vacuum of table \"orders.public.cart_items\": index scans: 1",
+            "WARNING:  there is no transaction in progress",
+        ),
+        "Redis" to listOf(
+            "* Background saving started by pid 412",
+            "* DB saved on disk",
+            "# WARNING Memory overcommit must be enabled",
+            "* Background saving terminated with success",
+        ),
+        "Load Balancer" to listOf(
+            "info: backend server web-2 (10.12.0.7:8080) is up again",
+            "warning: backend server web-2 (10.12.0.7:8080) is down: layer 4 timeout",
+            "info: frontend https: certificate for shop.example.com expires in 21 days",
+            "info: backend server web-1 (10.12.0.6:8080) passed its health check",
+        ),
+        "Secret" to listOf(
+            "info: version 3 accessed by application checkout-api",
+            "info: version 3 accessed by application checkout-api",
+            "warning: access denied to version 1 (disabled) for application legacy-cron",
+        ),
+    )
+
     /**
-     * Serverless apps log; the demo instances do not, so their logs screen
-     * shows how to set that up.
+     * Serverless apps and the resources whose product logs do; the demo
+     * instances do not, so their logs screen shows how to set that up.
      */
     fun logs(resourceID: String, end: Instant): List<LogLine> {
-        if (apps.none { it.id == resourceID }) return emptyList()
-        return (0 until 40).map { LogLine(end.minusSeconds(47L * it), logLines[it % logLines.size]) }
+        val lines = if (apps.any { it.id == resourceID }) {
+            logLines
+        } else {
+            resources.firstOrNull { it.id == resourceID && it.hasLogs }?.let { resourceLogLines[it.type] } ?: return emptyList()
+        }
+        return (0 until 40).map { LogLine(end.minusSeconds(47L * it), lines[it % lines.size]) }
     }
 }

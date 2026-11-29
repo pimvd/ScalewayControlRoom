@@ -33,15 +33,21 @@ data class Resource(
     val projectID: String,
     /** Everything else its list item says, the product's key fields first. */
     val details: List<Detail> = emptyList(),
+    /** Whether Scaleway sends its metrics and logs to Cockpit ([Product]). */
+    val hasMetrics: Boolean = false,
+    val hasLogs: Boolean = false,
 ) : Identified {
     /** The region of a regional or zonal resource; global ones have none. */
     val region: Region? get() = Region.of(location) ?: Zone.of(location)?.region
 
     /**
      * Scaleway labels the logs and metrics of its managed products with the
-     * resource's ID, in the project's Cockpit in the resource's region.
+     * resource's ID, in the project's Cockpit in the resource's region. A
+     * global product with Cockpit data (Edge Services) reports to fr-par.
+     * Null for products that send Cockpit nothing.
      */
-    val cockpitTarget: CockpitTarget? get() = region?.let { CockpitTarget(projectID, it, id) }
+    val cockpitTarget: CockpitTarget?
+        get() = if (hasMetrics || hasLogs) CockpitTarget(projectID, region ?: Region.FR_PAR, id) else null
 
     companion object {
         /**
@@ -62,6 +68,8 @@ data class Resource(
                 location = item.str("zone") ?: item.str("region") ?: place ?: "global",
                 projectID = item.str("project_id") ?: item.str("project") ?: "",
                 details = Detail.all(item, product.keyFields),
+                hasMetrics = product.metrics,
+                hasLogs = product.logs,
             )
         }
     }
@@ -81,6 +89,12 @@ data class Product(
      * item lacks is simply not shown.
      */
     val keyFields: List<String> = emptyList(),
+    /**
+     * What Scaleway sends to Cockpit for it by itself, as its product
+     * integration table says (docs: cockpit/reference-content/cockpit-product-integration).
+     */
+    val metrics: Boolean = false,
+    val logs: Boolean = false,
 ) {
     enum class Scope { REGIONAL, ZONAL, GLOBAL }
 
@@ -107,29 +121,29 @@ object Products {
      */
     val all: List<Product> = listOf(
         Product("Managed Database", "rdb/v1/regions/{place}/instances", "instances", R,
-                listOf("engine", "node_type", "endpoint.ip", "endpoint.port", "volume.size", "is_ha_cluster")),
+                listOf("engine", "node_type", "endpoint.ip", "endpoint.port", "volume.size", "is_ha_cluster"), metrics = true, logs = true),
         Product("Redis", "redis/v1/zones/{place}/clusters", "clusters", Z,
-                listOf("version", "node_type", "cluster_size", "endpoints.ips", "endpoints.port", "tls_enabled")),
+                listOf("version", "node_type", "cluster_size", "endpoints.ips", "endpoints.port", "tls_enabled"), metrics = true, logs = true),
         Product("MongoDB", "mongodb/v1/regions/{place}/instances", "instances", R,
-                listOf("version", "node_type", "node_amount", "volume.size", "endpoints")),
+                listOf("version", "node_type", "node_amount", "volume.size", "endpoints"), metrics = true),
         Product("Serverless SQL Database", "serverless-sqldb/v1alpha1/regions/{place}/databases", "databases", R,
-                listOf("endpoint", "cpu_min", "cpu_max")),
+                listOf("endpoint", "cpu_min", "cpu_max"), metrics = true, logs = true),
         Product("Kafka", "kafka/v1alpha1/regions/{place}/clusters", "clusters", R,
-                listOf("version", "node_type", "node_amount", "volume.size")),
+                listOf("version", "node_type", "node_amount", "volume.size"), metrics = true),
         Product("OpenSearch", "searchdb/v1alpha1/regions/{place}/deployments", "deployments", R,
-                listOf("version", "node_type", "node_amount", "volume.size")),
+                listOf("version", "node_type", "node_amount", "volume.size"), metrics = true, logs = true),
         Product("Data Warehouse", "datawarehouse/v1beta1/regions/{place}/deployments", "deployments", R,
-                listOf("version", "node_type", "replica_count", "shard_count")),
+                listOf("version", "node_type", "replica_count", "shard_count"), metrics = true),
         Product("Kubernetes", "k8s/v1/regions/{place}/clusters", "clusters", R,
-                listOf("version", "type", "cni", "cluster_url")),
+                listOf("version", "type", "cni", "cluster_url"), metrics = true, logs = true),
         Product("Elastic Metal", "baremetal/v1/zones/{place}/servers", "servers", Z,
                 listOf("offer_name", "ips.address", "domain")),
         Product("Apple Silicon", "apple-silicon/v1alpha1/zones/{place}/servers", "servers", Z,
                 listOf("type", "ip", "os.name")),
         Product("Inference", "inference/v1/regions/{place}/deployments", "deployments", R,
-                listOf("model_name", "node_type_name", "endpoints.url", "size")),
+                listOf("model_name", "node_type_name", "endpoints.url", "size"), metrics = true, logs = true),
         Product("Block volume", "block/v1/zones/{place}/volumes", "volumes", Z,
-                listOf("size", "type", "specs.perf_iops", "references")),
+                listOf("size", "type", "specs.perf_iops", "references"), metrics = true),
         Product("Block snapshot", "block/v1/zones/{place}/snapshots", "snapshots", Z,
                 listOf("size", "parent_volume.name")),
         Product("Local volume", "instance/v1/zones/{place}/volumes", "volumes", Z,
@@ -139,31 +153,35 @@ object Products {
         Product("Container Registry", "registry/v1/regions/{place}/namespaces", "namespaces", R,
                 listOf("endpoint", "image_count", "size", "is_public")),
         Product("Load Balancer", "lb/v1/zones/{place}/lbs", "lbs", Z,
-                listOf("type", "ip.ip_address", "frontend_count", "backend_count")),
+                listOf("type", "ip.ip_address", "frontend_count", "backend_count"), metrics = true, logs = true),
         Product("Flexible IP", "instance/v1/zones/{place}/ips", "ips", Z,
                 listOf("address", "reverse", "server.name", "type")),
         Product("VPC", "vpc/v2/regions/{place}/vpcs", "vpcs", R,
-                listOf("private_network_count", "is_default", "routing_enabled")),
+                listOf("private_network_count", "is_default", "routing_enabled"), metrics = true),
         Product("Private Network", "vpc/v2/regions/{place}/private-networks", "private_networks", R,
                 listOf("subnets.subnet", "dhcp_enabled")),
         Product("Public Gateway", "vpc-gw/v2/zones/{place}/gateways", "gateways", Z,
-                listOf("type", "ipv4.address", "bastion_enabled", "bastion_port")),
+                listOf("type", "ipv4.address", "bastion_enabled", "bastion_port"), metrics = true, logs = true),
         Product("Edge Services", "edge-services/v1beta1/pipelines", "pipelines", G,
-                listOf("description")),
+                listOf("description"), metrics = true, logs = true),
         Product("DNS zone", "domain/v2beta1/dns-zones", "dns_zones", G,
                 listOf("ns", "ns_master", "linked_products")),
         Product("Domain", "domain/v2beta1/domains", "domains", G,
                 listOf("expired_at", "auto_renew_status", "dnssec.status")),
         Product("Transactional Email", "transactional-email/v1alpha1/regions/{place}/domains", "domains", R,
-                listOf("last_error", "reputation.status", "statistics.sent_count", "statistics.failed_count")),
+                listOf("last_error", "reputation.status", "statistics.sent_count", "statistics.failed_count"), metrics = true),
+        Product("RabbitMQ", "messageq/v1alpha1/regions/{place}/deployments", "deployments", R,
+                listOf("version", "node_type", "node_count", "volume.size", "endpoints"), metrics = true, logs = true),
+        Product("Site-to-Site VPN", "s2s-vpn/v1alpha1/regions/{place}/vpn-gateways", "gateways", R,
+                listOf("gateway_type", "asn", "public_config"), metrics = true, logs = true),
         Product("NATS", "mnq/v1beta1/regions/{place}/nats-accounts", "nats_accounts", R,
-                listOf("endpoint")),
+                listOf("endpoint"), metrics = true),
         Product("Secret", "secret-manager/v1beta1/regions/{place}/secrets", "secrets", R,
-                listOf("description", "type", "version_count", "path")),
+                listOf("description", "type", "version_count", "path"), metrics = true, logs = true),
         Product("Key", "key-manager/v1alpha1/regions/{place}/keys", "keys", R,
                 listOf("usage", "rotation_policy.next_rotation_at", "protected")),
         Product("IoT Hub", "iot/v1/regions/{place}/hubs", "hubs", R,
-                listOf("product_plan", "endpoint", "device_count")),
+                listOf("product_plan", "endpoint", "device_count"), metrics = true),
         Product("Web Hosting", "webhosting/v1/regions/{place}/hostings", "hostings", R,
                 listOf("domain", "offer.name", "platform_hostname")),
     )

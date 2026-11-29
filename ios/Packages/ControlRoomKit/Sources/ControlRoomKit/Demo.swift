@@ -306,10 +306,47 @@ public enum Demo {
         }
     }
 
-    /// Serverless apps log; the demo instances do not, so their logs screen
-    /// shows how to set that up.
+    /// What the demo's other resources log, by product.
+    private static let resourceLogLines: [String: [String]] = [
+        "Managed Database": [
+            "LOG:  connection authorized: user=shop database=orders SSL enabled",
+            "LOG:  duration: 1532.118 ms  statement: SELECT * FROM orders WHERE status = 'open'",
+            "LOG:  checkpoint complete: wrote 412 buffers (2.5%)",
+            "ERROR:  duplicate key value violates unique constraint \"orders_pkey\"",
+            "LOG:  automatic vacuum of table \"orders.public.cart_items\": index scans: 1",
+            "WARNING:  there is no transaction in progress",
+        ],
+        "Redis": [
+            "* Background saving started by pid 412",
+            "* DB saved on disk",
+            "# WARNING Memory overcommit must be enabled",
+            "* Background saving terminated with success",
+        ],
+        "Load Balancer": [
+            "info: backend server web-2 (10.12.0.7:8080) is up again",
+            "warning: backend server web-2 (10.12.0.7:8080) is down: layer 4 timeout",
+            "info: frontend https: certificate for shop.example.com expires in 21 days",
+            "info: backend server web-1 (10.12.0.6:8080) passed its health check",
+        ],
+        "Secret": [
+            "info: version 3 accessed by application checkout-api",
+            "info: version 3 accessed by application checkout-api",
+            "warning: access denied to version 1 (disabled) for application legacy-cron",
+        ],
+    ]
+
+    /// Serverless apps and the resources whose product logs do; the demo
+    /// instances do not, so their logs screen shows how to set that up.
     static func logs(for resourceID: String, end: Date) -> [LogLine] {
-        guard apps.contains(where: { $0.id == resourceID }) else { return [] }
-        return (0..<40).map { LogLine(time: end.addingTimeInterval(-47 * Double($0)), line: logLines[$0 % logLines.count]) }
+        let lines: [String]
+        if apps.contains(where: { $0.id == resourceID }) {
+            lines = logLines
+        } else if let resource = resources.first(where: { $0.id == resourceID && $0.hasLogs }),
+                  let logged = resourceLogLines[resource.type] {
+            lines = logged
+        } else {
+            return []
+        }
+        return (0..<40).map { LogLine(time: end.addingTimeInterval(-47 * Double($0)), line: lines[$0 % lines.count]) }
     }
 }
