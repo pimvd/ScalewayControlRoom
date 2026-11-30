@@ -114,6 +114,91 @@ public struct ServerlessApp: Identifiable, Hashable, Sendable {
     }
 }
 
+/// One run of a serverless job.
+public struct JobRun: Identifiable, Hashable, Sendable {
+    public var id: String
+    /// Scaleway's state: queued, running, succeeded, failed, interrupted, …
+    public var state: String
+    public var created: Date?
+    public var started: Date?
+    public var terminated: Date?
+    public var exitCode: Int?
+    public var error: String
+    /// Every field of it, for the "All fields" list.
+    public var details: [Detail]
+
+    public init(id: String, state: String, created: Date? = nil, started: Date? = nil, terminated: Date? = nil,
+                exitCode: Int? = nil, error: String = "", details: [Detail] = []) {
+        self.id = id
+        self.state = state
+        self.created = created
+        self.started = started
+        self.terminated = terminated
+        self.exitCode = exitCode
+        self.error = error
+        self.details = details
+    }
+
+    /// Not finished yet: it can be stopped, and the screens keep checking.
+    public var isActive: Bool {
+        ["initialized", "validated", "queued", "running", "interrupting", "retrying"].contains(state)
+    }
+
+    /// How long it ran, or has been running.
+    public func duration(now: Date = Date()) -> TimeInterval? {
+        started.map { (terminated ?? now).timeIntervalSince($0) }
+    }
+
+    /// The window its logs are in, with a minute's margin.
+    public func logWindow(now: Date = Date()) -> (from: Date, to: Date) {
+        let start = started ?? created ?? now
+        return (start.addingTimeInterval(-60), min(now, (terminated ?? now).addingTimeInterval(60)))
+    }
+
+    /// Cockpit labels a run's logs with the run's ID.
+    public func cockpitTarget(of job: ServerlessApp) -> CockpitTarget {
+        CockpitTarget(projectID: job.projectID, region: job.region, resourceID: id)
+    }
+
+    /// Reads a run as Scaleway lists it.
+    init?(_ item: [String: JSONValue]) {
+        guard let id = item["id"]?.string else { return nil }
+        self.init(id: id, state: item["state"]?.string ?? "",
+                  created: item["created_at"]?.string.flatMap(parseScalewayDate),
+                  started: item["started_at"]?.string.flatMap(parseScalewayDate),
+                  terminated: item["terminated_at"]?.string.flatMap(parseScalewayDate),
+                  exitCode: item["exit_code"]?.number.map { Int($0) },
+                  error: item["error_message"]?.string ?? "",
+                  details: Detail.all(in: item))
+    }
+}
+
+/// A schedule that calls a serverless function.
+public struct FunctionCron: Hashable, Sendable {
+    public var name: String
+    public var schedule: String
+    public var status: String
+
+    public init(name: String, schedule: String, status: String) {
+        self.name = name
+        self.schedule = schedule
+        self.status = status
+    }
+}
+
+/// What a function answered when the app called its endpoint.
+public struct EndpointResponse: Hashable, Sendable {
+    public var status: Int
+    public var body: String
+    public var seconds: Double
+
+    public init(status: Int, body: String, seconds: Double) {
+        self.status = status
+        self.body = body
+        self.seconds = seconds
+    }
+}
+
 /// Where Cockpit keeps a resource's logs and metrics. Scaleway labels its data
 /// with the resource's ID (jobs: the job definition's), and the instance setup
 /// guide adds the same label.
@@ -330,6 +415,16 @@ public protocol ScalewayClient: Sendable {
     /// Commercial type → price per hour.
     func hourlyPrices(zone: Zone) async throws -> [String: Double]
     func listServerless(region: Region) async throws -> [ServerlessApp]
+    /// A job's latest runs, newest first.
+    func jobRuns(region: Region, jobID: String) async throws -> [JobRun]
+    func jobRun(region: Region, id: String) async throws -> JobRun
+    /// Starts a run of the job definition.
+    func startJob(region: Region, jobID: String) async throws
+    func stopJobRun(region: Region, id: String) async throws
+    func functionCrons(region: Region, functionID: String) async throws -> [FunctionCron]
+    /// A GET on a function's endpoint, without the API key: it is not
+    /// Scaleway's to see.
+    func call(endpoint: String) async throws -> EndpointResponse
     /// One product's resources in a region or zone (nil: a global product).
     func listResources(_ product: Product, place: String?) async throws -> [Resource]
     /// Project ID → name.

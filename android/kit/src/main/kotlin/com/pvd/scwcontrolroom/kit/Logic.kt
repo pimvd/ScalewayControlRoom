@@ -148,6 +148,14 @@ fun isInstanceCount(name: String): Boolean = name.endsWith("instances_total")
 fun isCounter(name: String): Boolean =
     !isInstanceCount(name) && (name.endsWith("_total") || name.endsWith("_count") || name.endsWith("_sum"))
 
+/** A run's length: "45 s", "4 min 12 s", "1 h 5 min". */
+fun formatDuration(seconds: Double): String {
+    val s = maxOf(0L, Math.round(seconds))
+    if (s < 60) return "$s s"
+    if (s < 3600) return "${s / 60} min" + if (s % 60 > 0) " ${s % 60} s" else ""
+    return "${s / 3600} h" + if (s % 3600 / 60 > 0) " ${s % 3600 / 60} min" else ""
+}
+
 /** Fields that hold a line's level: "level=warn", `"severity":"ERROR"`. */
 private val levelFields = setOf("level", "lvl", "severity", "loglevel", "log_level")
 

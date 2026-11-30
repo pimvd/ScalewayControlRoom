@@ -22,11 +22,13 @@ sealed interface Destination {
     data class Logs(val kind: LogKind, val id: String) : Destination
     data class Metrics(val kind: LogKind, val id: String) : Destination
     data class Metric(val kind: LogKind, val id: String, val name: String) : Destination
+    /** A run of a serverless job. */
+    data class JobRun(val job: String, val run: String) : Destination
 }
 
 /**
  * Where a screenshot route ("/costs", "/instance/demo-1",
- * "/logs?kind=serverless&id=demo-c1") leads: a tab and the screens on it.
+ * "/logs?kind=serverless&id=demo-c1", "/jobrun?job=demo-j1&id=demo-run-0") leads: a tab and the screens on it.
  * The screenshot test passes one per picture, as the iPhone's Screenshots
  * workflow does.
  */
@@ -42,6 +44,10 @@ fun screenshotDestination(route: String): Pair<AppTab, List<Destination>> {
         "instance" if second != null -> AppTab.INSTANCES to listOf(Destination.Instance(second))
         "serverless" if second != null -> AppTab.SERVERLESS to listOf(Destination.Serverless(second))
         "serverless" -> AppTab.SERVERLESS to emptyList()
+        "jobrun" -> {
+            val job = query["job"].orEmpty()
+            AppTab.SERVERLESS to listOf(Destination.Serverless(job), Destination.JobRun(job, query["id"].orEmpty()))
+        }
         "resource" if second != null -> AppTab.OTHER to listOf(Destination.Resource(second))
         "other" -> AppTab.OTHER to emptyList()
         "costs" -> AppTab.COSTS to emptyList()

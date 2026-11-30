@@ -17,10 +17,12 @@ public enum Destination: Hashable, Sendable {
     case logs(LogKind, String)
     case metrics(LogKind, String)
     case metric(LogKind, String, name: String)
+    /// A run of a serverless job.
+    case jobRun(job: String, run: String)
 }
 
 /// Where a screenshot route ("/costs", "/instance/demo-1",
-/// "/logs?kind=serverless&id=demo-c1") leads: a tab and the screens on it.
+/// "/logs?kind=serverless&id=demo-c1", "/jobrun?job=demo-j1&id=demo-run-0") leads: a tab and the screens on it.
 /// The Screenshots workflow passes one per launch.
 public func screenshotDestination(_ route: String) -> (tab: AppTab, path: [Destination]) {
     let components = URLComponents(string: route)
@@ -34,6 +36,9 @@ public func screenshotDestination(_ route: String) -> (tab: AppTab, path: [Desti
         return (.serverless, [.serverless(parts[1])])
     case "serverless":
         return (.serverless, [])
+    case "jobrun":
+        let job = query["job"] ?? ""
+        return (.serverless, [.serverless(job), .jobRun(job: job, run: query["id"] ?? "")])
     case "resource" where parts.count > 1:
         return (.other, [.resource(parts[1])])
     case "other":

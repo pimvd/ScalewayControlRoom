@@ -253,6 +253,53 @@ class ScalewayApiTest {
                      transport.queries("/loki/api/v1/query_range").first()["query"])
     }
 
+    @Test fun jobRunsAreListedStartedAndStopped() = runTest {
+        val transport = FakeTransport()
+        val path = "/serverless-jobs/v1alpha1/regions/fr-par"
+        transport.responses["$path/job-runs"] = 200 to """
+            {"job_runs": [{"id": "r2", "state": "failed", "created_at": "2026-11-28T02:00:00Z",
+                           "started_at": "2026-11-28T02:00:04Z", "terminated_at": "2026-11-28T02:00:35Z",
+                           "exit_code": 1, "error_message": "timeout", "job_definition_id": "j1", "cpu_limit": 1000}],
+             "total_count": 1}
+            """
+        transport.responses["$path/job-definitions/j1/start"] = 200 to """{"id": "r3", "state": "queued"}"""
+        transport.responses["$path/job-runs/r2/stop"] = 200 to """{"id": "r2", "state": "interrupting"}"""
+        val api = ScalewayApi(key, transport)
+
+        val runs = api.jobRuns(Region.FR_PAR, "j1")
+        assertEquals(listOf("failed"), runs.map { it.state })
+        assertEquals(1, runs[0].exitCode)
+        assertEquals("timeout", runs[0].error)
+        assertEquals(31.0, runs[0].duration()!!, 0.001)
+        assertFalse(runs[0].isActive)
+        assertTrue(runs[0].details.any { it.label == "CPU limit" })
+        val query = transport.queries("$path/job-runs").first()
+        assertEquals("j1", query["job_definition_id"])
+        assertEquals("created_at_desc", query["order_by"])
+
+        api.startJob(Region.FR_PAR, "j1")
+        api.stopJobRun(Region.FR_PAR, "r2")
+        assertEquals(listOf("$path/job-definitions/j1/start", "$path/job-runs/r2/stop"),
+                     transport.requests.filter { it.method == "POST" }.map { it.path })
+    }
+
+    @Test fun functionCronsAndCallsDoNotSendTheKeyToTheFunction() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/functions/v1beta1/regions/fr-par/crons"] = 200 to
+            """{"crons": [{"id": "c1", "name": "morning", "schedule": "0 6 * * *", "status": "ready", "function_id": "f1"}]}"""
+        transport.responses["/hello"] = 201 to "created"
+        val api = ScalewayApi(key, transport)
+        assertEquals(listOf(FunctionCron("morning", "0 6 * * *", "ready")), api.functionCrons(Region.FR_PAR, "f1"))
+        assertEquals("f1", transport.queries("/functions/v1beta1/regions/fr-par/crons").first()["function_id"])
+
+        val response = api.call("fn-1.functions.fnc.fr-par.scw.cloud/hello")
+        assertEquals(201, response.status)
+        assertEquals("created", response.body)
+        val request = transport.requests.last()
+        assertEquals("https://fn-1.functions.fnc.fr-par.scw.cloud/hello", request.url)
+        assertFalse("X-Auth-Token" in request.headers)
+    }
+
     @Test fun jobLogsAreFoundByJobDefinition() = runTest {
         val transport = FakeTransport()
         transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = 200 to

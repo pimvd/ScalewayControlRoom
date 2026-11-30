@@ -50,6 +50,33 @@ class ScreenshotTest {
         Triple("08-other", "/other", "uploads"),
     )
 
+    /** Screens that are not store pictures, opened the same way. */
+    @Test fun runsOfTheDemo() {
+        for ((route, expected) in listOf(
+            "/serverless/demo-j1" to "Run now",
+            "/jobrun?job=demo-j1&id=demo-run-3" to "pg_dump: error",
+            "/serverless/demo-f2" to "every-morning",
+        )) {
+            open(route) { compose.onAllNodesWithText(expected, substring = true).onFirst().assertExists() }
+        }
+    }
+
+    private fun open(route: String, check: () -> Unit) {
+        DemoState.reset()
+        val app = ApplicationProvider.getApplicationContext<ControlRoomApp>()
+        app.model = AppModel(MemoryKeyStore())
+        app.pro = MockProStore(app)
+        val intent = Intent(app, MainActivity::class.java).putExtra("screenshotRoute", route)
+        ActivityScenario.launch<MainActivity>(intent).use {
+            repeat(30) {
+                compose.mainClock.advanceTimeBy(100)
+                shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+            }
+            compose.waitForIdle()
+            check()
+        }
+    }
+
     @Test fun everyScreenOfTheDemo() {
         val out = File("../PlayStore/screenshots/phone")
         val record = System.getProperty("roborazzi.test.record") == "true"

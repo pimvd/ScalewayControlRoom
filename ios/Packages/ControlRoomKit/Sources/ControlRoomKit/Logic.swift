@@ -240,6 +240,14 @@ public func formatMetric(_ value: Double, name: String) -> String {
     return String(format: "%.\(digits)f", value) + perSecond
 }
 
+/// A run's length: "45 s", "4 min 12 s", "1 h 5 min".
+public func formatDuration(_ seconds: TimeInterval) -> String {
+    let s = max(0, Int(seconds.rounded()))
+    if s < 60 { return "\(s) s" }
+    if s < 3600 { return "\(s / 60) min" + (s % 60 > 0 ? " \(s % 60) s" : "") }
+    return "\(s / 3600) h" + (s % 3600 / 60 > 0 ? " \(s % 3600 / 60) min" : "")
+}
+
 /// Returns what is wrong with an entered key, or nil when it looks right.
 public func validateKey(label: String, secretKey: String, organizationID: String) -> String? {
     let uuid = #/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/#

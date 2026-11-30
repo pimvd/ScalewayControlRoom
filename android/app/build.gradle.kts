@@ -26,7 +26,7 @@ android {
         // number, so each GitHub release has a version of its own (Obtainium
         // compares them).
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
-        versionName = "1.0.$versionCode"
+        versionName = "1.1.$versionCode"
         buildConfigField("String", "STORE", "\"$store\"")
     }
 

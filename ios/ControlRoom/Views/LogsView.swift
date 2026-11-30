@@ -51,20 +51,7 @@ struct LogsView: View {
             // Beyond a day, the time alone does not say which day.
             let showDay = window.to.timeIntervalSince(window.from) > 86400
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                // The level as a coloured bar: most lines say it in words already.
-                HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(line.level == .other ? Color.clear : color(line.level))
-                        .frame(width: 3)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(line.time, format: showDay ? .dateTime.day().month().hour().minute().second()
-                                                        : .dateTime.hour().minute().second())
-                            .font(.caption).foregroundStyle(.secondary)
-                        Text(line.line).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(line.level == .other ? "" : line.level.title)
+                LogLineRow(line: line, showDay: showDay)
             }
 
             if result != nil, lines.isEmpty {
@@ -99,21 +86,12 @@ struct LogsView: View {
                         set: { on in if on { levels.insert(level) } else { levels.remove(level) } }))
                         .toggleStyle(.button)
                         .buttonStyle(.bordered)
-                        .tint(color(level))
+                        .tint(level.color)
                 }
             }
         }
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
-    }
-
-    private func color(_ level: LogLevel) -> Color {
-        switch level {
-        case .error: .red
-        case .warning: .orange
-        case .info: .blue
-        case .debug, .other: .secondary
-        }
     }
 
     /// The custom dates, or the last `minutes` up to now.
@@ -135,6 +113,40 @@ struct LogsView: View {
             }
         } catch {
             failure = cockpitFailure(error)
+        }
+    }
+}
+
+/// A log line with its time, and its level as a coloured bar: most lines say
+/// it in words already.
+struct LogLineRow: View {
+    var line: LogLine
+    var showDay = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(line.level == .other ? Color.clear : line.level.color)
+                .frame(width: 3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.time, format: showDay ? .dateTime.day().month().hour().minute().second()
+                                                : .dateTime.hour().minute().second())
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(line.line).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(line.level == .other ? "" : line.level.title)
+    }
+}
+
+extension LogLevel {
+    var color: Color {
+        switch self {
+        case .error: .red
+        case .warning: .orange
+        case .info: .blue
+        case .debug, .other: .secondary
         }
     }
 }

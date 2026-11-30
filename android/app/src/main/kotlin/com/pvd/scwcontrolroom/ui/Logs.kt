@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.LogLevel
+import com.pvd.scwcontrolroom.kit.LogLine
 import com.pvd.scwcontrolroom.kit.LogResult
 import java.time.Instant
 import java.time.ZoneId
@@ -118,25 +119,7 @@ fun LogsScreen(kind: LogKind, id: String) {
                 if (loading && result == null) item { Loading() }
                 val (start, end) = window()
                 val showDay = end.epochSecond - start.epochSecond > 86400
-                itemsIndexed(lines) { _, line ->
-                    // The level as a coloured bar: most lines say it in words already.
-                    Row(
-                        Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 16.dp, vertical = 6.dp)
-                            .semantics(mergeDescendants = true) { if (line.level != LogLevel.OTHER) stateDescription = line.level.title },
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(Modifier.width(3.dp).fillMaxHeight().background(
-                            if (line.level == LogLevel.OTHER) Color.Transparent else levelColor(line.level), RoundedCornerShape(1.5.dp)))
-                        Column {
-                            Text((if (showDay) dayTimeFormat else timeFormat).format(line.time), style = MaterialTheme.typography.labelSmall,
-                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            SelectionContainer {
-                                Text(line.line, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 17.sp)
-                            }
-                        }
-                    }
-                    Divider()
-                }
+                itemsIndexed(lines) { _, line -> LogLineRow(line, showDay) }
                 if (result != null && lines.isEmpty()) {
                     item {
                         val server = resource.server
@@ -153,6 +136,27 @@ fun LogsScreen(kind: LogKind, id: String) {
             }
         }
     }
+}
+
+/** A log line with its time, and its level as a coloured bar: most lines say it in words already. */
+@Composable
+fun LogLineRow(line: LogLine, showDay: Boolean = false) {
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 16.dp, vertical = 6.dp)
+            .semantics(mergeDescendants = true) { if (line.level != LogLevel.OTHER) stateDescription = line.level.title },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(
+            if (line.level == LogLevel.OTHER) Color.Transparent else levelColor(line.level), RoundedCornerShape(1.5.dp)))
+        Column {
+            Text((if (showDay) dayTimeFormat else timeFormat).format(line.time), style = MaterialTheme.typography.labelSmall,
+                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectionContainer {
+                Text(line.line, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+        }
+    }
+    Divider()
 }
 
 /** One chip per level; none on shows every line. */

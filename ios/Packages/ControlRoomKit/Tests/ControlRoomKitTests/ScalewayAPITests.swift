@@ -281,6 +281,54 @@ final class ScalewayAPITests: XCTestCase {
                        #"{resource_id="r1"} |~ `(?i)\b(warning|warn)\b`"#)
     }
 
+    func testJobRunsAreListedStartedAndStopped() async throws {
+        let transport = FakeTransport()
+        let path = "/serverless-jobs/v1alpha1/regions/fr-par"
+        transport.responses["\(path)/job-runs"] = (200, """
+            {"job_runs": [{"id": "r2", "state": "failed", "created_at": "2026-11-28T02:00:00Z",
+                           "started_at": "2026-11-28T02:00:04Z", "terminated_at": "2026-11-28T02:00:35Z",
+                           "exit_code": 1, "error_message": "timeout", "job_definition_id": "j1", "cpu_limit": 1000}],
+             "total_count": 1}
+            """)
+        transport.responses["\(path)/job-definitions/j1/start"] = (200, #"{"id": "r3", "state": "queued"}"#)
+        transport.responses["\(path)/job-runs/r2/stop"] = (200, #"{"id": "r2", "state": "interrupting"}"#)
+        let api = ScalewayAPI(key: key, transport: transport)
+
+        let runs = try await api.jobRuns(region: .frPar, jobID: "j1")
+        XCTAssertEqual(runs.map(\.state), ["failed"])
+        XCTAssertEqual(runs[0].exitCode, 1)
+        XCTAssertEqual(runs[0].error, "timeout")
+        XCTAssertEqual(runs[0].duration(), 31)
+        XCTAssertFalse(runs[0].isActive)
+        XCTAssertTrue(runs[0].details.contains { $0.label == "CPU limit" })
+        let query = transport.queries(for: "\(path)/job-runs").first!
+        XCTAssertEqual(query["job_definition_id"], "j1")
+        XCTAssertEqual(query["order_by"], "created_at_desc")
+
+        try await api.startJob(region: .frPar, jobID: "j1")
+        try await api.stopJobRun(region: .frPar, id: "r2")
+        let posts = transport.requests.filter { $0.httpMethod == "POST" }.map(\.url!.path)
+        XCTAssertEqual(posts, ["\(path)/job-definitions/j1/start", "\(path)/job-runs/r2/stop"])
+    }
+
+    func testFunctionCronsAndCallsDoNotSendTheKeyToTheFunction() async throws {
+        let transport = FakeTransport()
+        transport.responses["/functions/v1beta1/regions/fr-par/crons"] = (200,
+            #"{"crons": [{"id": "c1", "name": "morning", "schedule": "0 6 * * *", "status": "ready", "function_id": "f1"}]}"#)
+        transport.responses["/hello"] = (201, "created")
+        let api = ScalewayAPI(key: key, transport: transport)
+        let crons = try await api.functionCrons(region: .frPar, functionID: "f1")
+        XCTAssertEqual(crons, [FunctionCron(name: "morning", schedule: "0 6 * * *", status: "ready")])
+        XCTAssertEqual(transport.queries(for: "/functions/v1beta1/regions/fr-par/crons").first?["function_id"], "f1")
+
+        let response = try await api.call(endpoint: "fn-1.functions.fnc.fr-par.scw.cloud/hello")
+        XCTAssertEqual(response.status, 201)
+        XCTAssertEqual(response.body, "created")
+        let request = transport.requests.last!
+        XCTAssertEqual(request.url?.absoluteString, "https://fn-1.functions.fnc.fr-par.scw.cloud/hello")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Auth-Token"))
+    }
+
     func testJobLogsAreFoundByJobDefinition() async throws {
         let transport = FakeTransport()
         transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = (200,

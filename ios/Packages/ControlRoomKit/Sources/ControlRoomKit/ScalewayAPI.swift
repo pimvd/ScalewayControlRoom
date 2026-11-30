@@ -25,6 +25,9 @@ public struct ScalewayAPI: ScalewayClient {
     static let pageSize = 100
     static let logLimit = 200
     static let invoiceCount = 12
+    static let runCount = 20
+    /// How much of a function's answer the app shows.
+    static let bodyLimit = 4000
 
     let key: APIKey
     let transport: HTTPTransport
@@ -249,6 +252,45 @@ public struct ScalewayAPI: ScalewayClient {
         return apps
     }
 
+    private func jobsPath(_ region: Region) -> String { "serverless-jobs/v1alpha1/regions/\(region.rawValue)" }
+
+    public func jobRuns(region: Region, jobID: String) async throws -> [JobRun] {
+        let response: [String: JSONValue] = try await send(url("\(jobsPath(region))/job-runs", [
+            "job_definition_id": jobID, "order_by": "created_at_desc", "page_size": String(Self.runCount),
+        ]), decoder: JSONDecoder())
+        return (response["job_runs"]?.array ?? []).compactMap { $0.object.flatMap(JobRun.init) }
+    }
+
+    public func jobRun(region: Region, id: String) async throws -> JobRun {
+        let item: [String: JSONValue] = try await send(url("\(jobsPath(region))/job-runs/\(id)"), decoder: JSONDecoder())
+        guard let run = JobRun(item) else { throw APIError(status: 0, message: "Scaleway sent a run that could not be read.") }
+        return run
+    }
+
+    public func startJob(region: Region, jobID: String) async throws {
+        let _: Ignored = try await send(url("\(jobsPath(region))/job-definitions/\(jobID)/start"), method: "POST", body: Data("{}".utf8))
+    }
+
+    public func stopJobRun(region: Region, id: String) async throws {
+        let _: Ignored = try await send(url("\(jobsPath(region))/job-runs/\(id)/stop"), method: "POST", body: Data("{}".utf8))
+    }
+
+    public func functionCrons(region: Region, functionID: String) async throws -> [FunctionCron] {
+        let crons: [APICron] = try await pages("functions/v1beta1/regions/\(region.rawValue)/crons",
+                                               ["function_id": functionID], \.crons)
+        return crons.map { FunctionCron(name: $0.name ?? "", schedule: $0.schedule, status: $0.status ?? "") }
+    }
+
+    public func call(endpoint: String) async throws -> EndpointResponse {
+        guard let url = URL(string: endpoint.contains("://") ? endpoint : "https://\(endpoint)") else {
+            throw APIError(status: 0, message: "The endpoint is not a URL.")
+        }
+        let start = Date()
+        let (data, status) = try await transport.send(URLRequest(url: url))
+        let body = String(decoding: data.prefix(Self.bodyLimit), as: UTF8.self)
+        return EndpointResponse(status: status, body: body, seconds: Date().timeIntervalSince(start))
+    }
+
     public func listResources(_ product: Product, place: String?) async throws -> [Resource] {
         let path = product.path(at: place)
         // The Instance API filters by `organization` and pages by at most 50
@@ -369,6 +411,7 @@ struct ListResponse<T: Decodable>: Decodable {
     var dataSources: [T]?
     var products: [T]?
     var invoices: [T]?
+    var crons: [T]?
     var totalDiscountUntaxedValue: Double?
 }
 
@@ -473,6 +516,12 @@ struct APIJobDefinition: Decodable {
 }
 
 struct APIJobRun: Decodable { var state: String }
+
+struct APICron: Decodable {
+    var name: String?
+    var schedule: String
+    var status: String?
+}
 
 struct APIProject: Decodable {
     var id: String
