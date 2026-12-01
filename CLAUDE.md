@@ -150,6 +150,27 @@ same split as iOS:
   screen shows its crons and Run now sends a GET to its endpoint, without the
   API key, and shows the status and the start of the body. Starting a job
   needs `ServerlessJobsFullAccess`, which the setup commands do not grant.
+- Activity (Pro): a resource's last 30 days from Audit Trail
+  (`audit-trail/v1alpha1/regions/{region}/events?resource_id=`, the
+  resource's region, Paris for global ones), for instances, containers,
+  functions and other resources (Audit Trail does not cover jobs). Who did it
+  is the user's email or the application's name when the key may read IAM,
+  else the ID. Needs `AuditTrailReadOnly` at organization level.
+- A job shows its next run, worked out from its cron and time zone
+  (`nextRun`, Vixie cron semantics), and how its latest runs went
+  (`runSummary`). Containers, functions and jobs have key fields
+  (`ServerlessApp.Kind.keyFields`) in a Details section, and a container or
+  function in error shows Scaleway's error message on top.
+- Managed Databases show their latest backups (`rdb/v1/.../backups`).
+- Paid for, not used: `Resource.unused` flags block and local volumes and
+  flexible IPs attached to nothing, and block snapshots older than 90 days.
+  The Other tab marks them, and Costs (Pro) lists them; Costs loads the
+  resources for that, as the Other tab does.
+- Incidents: Scaleway's public status page (`StatusPage`, a Statuspage
+  feed at status.scaleway.com, no key sent) gives the open incidents; those
+  naming a region or zone of anything listed show as banners on Instances,
+  Serverless and Other, linking to the incident. Not fetched with the demo
+  alone, so screenshots do not show the day's incidents.
 - Other: every product in `Products.all`, in every region or zone (~180
   requests per key, ~9 s), the first time the tab is shown, when the keys
   change, or when pulled. The listing runs in its own task: opening a resource

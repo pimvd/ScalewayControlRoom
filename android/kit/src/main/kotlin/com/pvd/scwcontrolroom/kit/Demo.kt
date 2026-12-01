@@ -98,6 +98,16 @@ class DemoClient(private val latency: Long = 300, private val settle: Long = 300
         return if (functionID == "demo-f2") listOf(FunctionCron("every-morning", "0 6 * * *", "ready")) else emptyList()
     }
 
+    override suspend fun events(region: Region, resourceID: String): List<AuditEvent> {
+        delay(latency)
+        return Demo.events(resourceID, Instant.now())
+    }
+
+    override suspend fun databaseBackups(region: Region, instanceID: String): List<DatabaseBackup> {
+        delay(latency)
+        return if (Demo.resources.any { it.id == instanceID && it.type == "Managed Database" }) Demo.backups(Instant.now()) else emptyList()
+    }
+
     override suspend fun call(endpoint: String): EndpointResponse {
         delay(latency)
         return EndpointResponse(200, """{"status": "ok", "handled_at": "${Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)}"}""", 0.142)
@@ -180,7 +190,8 @@ object Demo {
     )
 
     /** The fields of a list item like Scaleway's, for the "All fields" list. */
-    private fun details(json: String): List<Detail> = Detail.all(Json.parseToJsonElement(json).jsonObject)
+    private fun details(json: String, keyFields: List<String> = emptyList()): List<Detail> =
+        Detail.all(Json.parseToJsonElement(json).jsonObject, keyFields)
 
     private fun server(server: Server, image: String, disk: Int): Server {
         val tags = server.tags.joinToString(", ") { "\"$it\"" }
@@ -291,6 +302,19 @@ object Demo {
              "volume": {"type": "sbs_5k", "size": 10000000000}, "endpoint": {"ip": "51.159.24.120", "port": 18342},
              "backup_schedule": {"frequency": 24, "retention": 7, "disabled": false}, "created_at": "2026-05-20T10:00:00Z"}
             """),
+        // Billed for nothing.
+        resource("Block volume", "fr-par-1", """
+            {"id": "demo-r10", "name": "old-uploads", "status": "available", "zone": "fr-par-1", "project_id": "webshop",
+             "type": "sbs_5k", "size": 100000000000, "references": [], "created_at": "2026-02-03T11:00:00Z"}
+            """),
+        resource("Flexible IP", "fr-par-1", """
+            {"id": "demo-r11", "address": "51.15.10.99", "state": "detached", "zone": "fr-par-1", "project": "webshop",
+             "type": "routed_ipv4", "server": null}
+            """),
+        resource("Block snapshot", "fr-par-1", """
+            {"id": "demo-r12", "name": "before-migration", "status": "available", "zone": "fr-par-1", "project_id": "webshop",
+             "size": 50000000000, "parent_volume": {"name": "uploads"}, "created_at": "2026-03-14T18:20:00Z"}
+            """),
     )
 
     private fun resource(type: String, place: String?, json: String): Resource {
@@ -304,12 +328,12 @@ object Demo {
         app("demo-f1", "stripe-webhook", ServerlessApp.Kind.FUNCTION, "webshop", 3),
         app("demo-f2", "nightly-report", ServerlessApp.Kind.FUNCTION, "tooling", 1),
         ServerlessApp("demo-j1", "db-backup", ServerlessApp.Kind.JOB, "succeeded", Region.FR_PAR, "tooling", "", 0, 0,
-                      "0 3 * * * (Europe/Paris)", details("""
+                      cron = "0 3 * * *", timeZone = "Europe/Paris", details = details("""
                           {"image_uri": "rg.fr-par.scw.cloud/tooling/pg-backup:16", "command": "/usr/local/bin/backup.sh",
                            "cpu_limit": 1000, "memory_limit": 1024, "local_storage_capacity": 5000, "job_timeout": "3600s",
                            "cron_schedule": {"schedule": "0 3 * * *", "timezone": "Europe/Paris"},
                            "created_at": "2026-04-02T10:15:00Z", "updated_at": "2026-10-12T08:40:00Z"}
-                          """)),
+                          """, ServerlessApp.Kind.JOB.keyFields)),
     )
 
     private fun app(id: String, name: String, kind: ServerlessApp.Kind, project: String, maxScale: Int): ServerlessApp {
@@ -322,8 +346,9 @@ object Demo {
         return ServerlessApp(id, name, kind, "ready", Region.FR_PAR, project, endpoint, 0, maxScale, details = details("""
             {$code, "min_scale": 0, "max_scale": $maxScale, "privacy": "public",
              "timeout": "300s", "http_option": "redirected", "sandbox": "v2",
-             "domain_name": "$endpoint", "created_at": "2026-03-02T09:30:00Z"}
-            """))
+             "domain_name": "$endpoint", "created_at": "2026-03-02T09:30:00Z",
+             "updated_at": "2026-11-27T16:05:00Z"}
+            """, kind.keyFields))
     }
 
     private val logLines = listOf(
@@ -360,6 +385,40 @@ object Demo {
             var value = base + swing * sin(phase / 2) + swing * 0.3 * sin(phase * 7)
             if (name == "instances") value = Math.rint(value)
             MetricPoint(time, max(0.0, value))
+        }
+    }
+
+    /** A few days of changes: who started, stopped, deployed or edited it. */
+    fun events(resourceID: String, now: Instant): List<AuditEvent> {
+        fun ago(hours: Long) = now.minusSeconds(hours * 3600)
+        if (servers.any { it.id == resourceID }) {
+            return listOf(
+                AuditEvent(ago(2), "Server action: poweron", "alex@example.com", "84.21.40.17"),
+                AuditEvent(ago(14), "Server action: poweroff", "alex@example.com", "84.21.40.17"),
+                AuditEvent(ago(76), "Update server", "terraform", "51.158.20.4"),
+            )
+        }
+        apps.firstOrNull { it.id == resourceID && it.kind != ServerlessApp.Kind.JOB }?.let { app ->
+            val kind = app.kind.id
+            return listOf(
+                AuditEvent(ago(3), "Deploy $kind", "github-deploy", "140.82.112.3"),
+                AuditEvent(ago(27), "Update $kind", "sam@example.com", "84.21.40.17"),
+                AuditEvent(ago(28), "Delete $kind", "sam@example.com", "84.21.40.17", denied = true),
+            )
+        }
+        return listOf(
+            AuditEvent(ago(50), "Update", "terraform", "51.158.20.4"),
+            AuditEvent(ago(410), "Create", "terraform", "51.158.20.4"),
+        )
+    }
+
+    /** A week of nightly backups. */
+    fun backups(now: Instant): List<DatabaseBackup> {
+        val day = 86400L
+        val night = now.epochSecond / day * day + 3600
+        return (0 until 7).map { i ->
+            val created = Instant.ofEpochSecond(night - i * day)
+            DatabaseBackup("auto-$i", "orders", "ready", created, created.plusSeconds(7 * day), 1_200_000_000L + i * 4_000_000L)
         }
     }
 

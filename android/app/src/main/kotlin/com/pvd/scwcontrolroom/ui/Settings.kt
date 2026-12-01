@@ -221,7 +221,8 @@ private val features = listOf(
     "Serverless" to "Your containers, functions and jobs in every region.",
     "Everything else" to "Databases, volumes, IPs, domains and more, grouped and searchable.",
     "Logs and metrics" to "From Cockpit, for serverless apps and instances: from the last 15 minutes up to 30 days.",
-    "Cost details" to "Costs by category and by project, the months before, and your invoices.",
+    "Activity" to "Who started, stopped, deployed or changed a resource, from Audit Trail.",
+    "Cost details" to "Costs by category and by project, the months before, your invoices, and what is paid for but not used.",
     "More keys" to "Every organization and project you work on, side by side.",
 )
 

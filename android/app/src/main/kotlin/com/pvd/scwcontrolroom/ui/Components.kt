@@ -338,6 +338,23 @@ fun Expandable(title: String, initiallyOpen: Boolean = false, content: @Composab
     }
 }
 
+/** Scaleway's open incidents in the regions of what the keys see; each opens its page on the status site. */
+@Composable
+fun IncidentBanners() {
+    val context = LocalContext.current
+    LocalModel.current.incidents.forEach { incident ->
+        Row(
+            Modifier.fillMaxWidth().clickable { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(incident.url))) }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(Icons.Filled.Warning, null, tint = Warning, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Scaleway: ${incident.name} (${incident.status})", style = MaterialTheme.typography.bodySmall, color = Warning)
+        }
+    }
+}
+
 /** A block of shell commands with a Copy button. */
 @Composable
 fun CommandBlock(title: String, command: String) {

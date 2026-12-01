@@ -148,6 +148,89 @@ fun isInstanceCount(name: String): Boolean = name.endsWith("instances_total")
 fun isCounter(name: String): Boolean =
     !isInstanceCount(name) && (name.endsWith("_total") || name.endsWith("_count") || name.endsWith("_sum"))
 
+/**
+ * An Audit Trail method as people read it: "UpdateContainer" → "Update
+ * container"; an instance action says which ("Server action: poweroff").
+ */
+fun auditAction(method: String, action: String? = null): String {
+    val words = mutableListOf<StringBuilder>()
+    for (character in method) {
+        if (character.isUpperCase() || words.isEmpty()) words += StringBuilder().append(character) else words.last().append(character)
+    }
+    val text = words.mapIndexed { i, word -> if (i == 0) word.toString() else word.toString().lowercase() }.joinToString(" ")
+    return if (action != null) "$text: $action" else text
+}
+
+/**
+ * The next time a 5-field cron schedule fires after [after], in [timeZone]
+ * (IANA; UTC when unknown). Supports `*`, lists, ranges and steps; as in
+ * Vixie cron, when both day fields are restricted either may match. Null
+ * when it cannot be read or does not fire within a year.
+ */
+fun nextRun(cron: String, timeZone: String, after: Instant): Instant? {
+    val fields = cron.split(" ").filter { it.isNotEmpty() }
+    val ranges = listOf(0..59, 0..23, 1..31, 1..12, 0..7)
+    if (fields.size != 5) return null
+    val sets = fields.zip(ranges).map { (field, range) -> cronValues(field, range) ?: return null }
+    val (minutes, hours, days, months) = sets
+    val weekdays = sets[4].map { it % 7 }.toSet() // 7 is Sunday too
+    val anyDay = fields[2] == "*"
+    val anyWeekday = fields[4] == "*"
+    val zone = runCatching { java.time.ZoneId.of(timeZone) }.getOrDefault(java.time.ZoneOffset.UTC)
+    // A day at a time until the day matches, then the first matching hour and minute in it.
+    var day = after.atZone(zone).toLocalDate()
+    repeat(366) {
+        val dayMatches = day.dayOfMonth in days
+        val weekdayMatches = day.dayOfWeek.value % 7 in weekdays
+        val matches = when {
+            anyDay && anyWeekday -> true
+            anyDay -> weekdayMatches
+            anyWeekday -> dayMatches
+            else -> dayMatches || weekdayMatches
+        }
+        if (day.monthValue in months && matches) {
+            for (hour in hours.sorted()) for (minute in minutes.sorted()) {
+                val time = day.atTime(hour, minute).atZone(zone).toInstant()
+                if (time > after) return time
+            }
+        }
+        day = day.plusDays(1)
+    }
+    return null
+}
+
+private fun cronValues(field: String, range: IntRange): Set<Int>? {
+    val values = mutableSetOf<Int>()
+    for (part in field.split(",")) {
+        val pieces = part.split("/")
+        if (pieces.size > 2) return null
+        val step = if (pieces.size == 2) pieces[1].toIntOrNull() ?: return null else 1
+        if (step <= 0) return null
+        var low = range.first
+        var high = range.last
+        if (pieces[0] != "*") {
+            val bounds = pieces[0].split("-").map { it.toIntOrNull() ?: return null }
+            if (bounds.size !in 1..2) return null
+            low = bounds[0]
+            high = if (bounds.size == 2) bounds[1] else if (pieces.size == 2) range.last else bounds[0]
+        }
+        if (low !in range || high !in range || low > high) return null
+        values += (low..high step step)
+    }
+    return values
+}
+
+/** "18 of 20 succeeded · typically 4 min 12 s": how a job's latest runs went. */
+fun runSummary(runs: List<JobRun>): String? {
+    val finished = runs.filter { !it.isActive }
+    if (finished.isEmpty()) return null
+    val succeeded = finished.filter { it.state == "succeeded" }
+    var text = "${succeeded.size} of ${finished.size} succeeded"
+    val durations = succeeded.mapNotNull { it.duration() }.sorted()
+    if (durations.isNotEmpty()) text += " · typically " + formatDuration(durations[durations.size / 2])
+    return text
+}
+
 /** A run's length: "45 s", "4 min 12 s", "1 h 5 min". */
 fun formatDuration(seconds: Double): String {
     val s = maxOf(0L, Math.round(seconds))

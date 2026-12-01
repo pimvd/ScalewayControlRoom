@@ -106,6 +106,7 @@ fun RootScreen(model: AppModel, pro: ProStore, screenshotRoute: String?) {
                     is Destination.Metrics -> MetricsScreen(top.kind, top.id)
                     is Destination.Metric -> MetricChartScreen(top.kind, top.id, top.name)
                     is Destination.JobRun -> JobRunScreen(top.job, top.run)
+                    is Destination.Activity -> ActivityScreen(top.kind, top.id)
                 }
             }
         }

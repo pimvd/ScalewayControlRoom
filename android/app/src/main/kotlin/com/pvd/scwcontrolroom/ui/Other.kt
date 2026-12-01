@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -74,13 +75,18 @@ fun OtherScreen() {
             model.refreshResources()
         }) {
             item { SearchField(query, "Search name, type, location or project") { query = it } }
+            item { IncidentBanners() }
             items(model.problems.filter { it.area == KeyProblem.Area.OTHER }) {
                 ProblemBanner("${model.label(it.keyID)}: ${it.message}")
             }
             sections.forEach { (title, sectionRows) ->
                 item(key = "section-$title") { SectionHeader(title) }
                 items(sectionRows, key = { "$title-${it.id}" }) { row ->
-                    LinkRow(row.name, details(row, grouping)) { navigator.push(row.destination) }
+                    LinkRow(
+                        row.name,
+                        details(row, grouping) + if (row.unused.isEmpty()) "" else "\n${row.unused}, still billed",
+                        leading = if (row.unused.isEmpty()) null else ({ Icon(Icons.Filled.Warning, null, tint = Warning) }),
+                    ) { navigator.push(row.destination) }
                     Divider()
                 }
             }
@@ -131,15 +137,19 @@ fun ResourceDetailScreen(id: String) {
             if (resource.projectID.isNotEmpty()) LabeledRow("Project", model.projectNames[resource.projectID] ?: resource.projectID)
             LabeledRow("ID", resource.id, selectable = true)
             LabeledRow("Seen by", listed.keyIDs.joinToString(", ") { model.label(it) })
+            if (resource.unused.isNotEmpty()) ProblemBanner("${resource.unused}: billed for nothing")
             val keyFields = resource.details.filter { it.key }
             if (keyFields.isNotEmpty()) {
                 SectionHeader("Details")
                 keyFields.forEach { DetailRow(it) }
             }
+            Divider()
             // Only what Scaleway sends to Cockpit for the product.
-            if (resource.hasMetrics || resource.hasLogs) Divider()
             if (resource.hasMetrics) LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.RESOURCE, resource.id)) }
             if (resource.hasLogs) LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.RESOURCE, resource.id)) }
+            LinkRow("Activity") { navigator.push(Destination.Activity(LogKind.RESOURCE, resource.id)) }
+            val region = resource.region
+            if (resource.type == "Managed Database" && region != null) DatabaseBackups(region, resource.id, listed.keyIDs)
             // Everything Scaleway's list says about it, key fields included.
             AllFields(resource.details)
         }

@@ -46,6 +46,7 @@ struct OtherView: View {
     private var list: some View {
         let sections = groupResources(rows, by: grouping, query: query, projectNames: model.projectNames)
         return List {
+            IncidentBanners()
             ForEach(model.problems.filter { $0.area == .other }) { problem in
                 ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)")
             }
@@ -56,6 +57,10 @@ struct OtherView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.name).font(.headline)
                                 Text(details(row)).font(.footnote).foregroundStyle(.secondary)
+                                if !row.unused.isEmpty {
+                                    Label("\(row.unused), still billed", systemImage: "eurosign.circle")
+                                        .font(.footnote).foregroundStyle(.orange)
+                                }
                             }
                         }
                     }
@@ -106,21 +111,26 @@ struct ResourceDetailView: View {
                     }
                     LabeledContent("ID") { Text(resource.id).textSelection(.enabled) }
                     LabeledContent("Seen by", value: listed.keyIDs.map(model.label(of:)).joined(separator: ", "))
+                    if !resource.unused.isEmpty {
+                        Label("\(resource.unused): billed for nothing", systemImage: "eurosign.circle").foregroundStyle(.orange)
+                    }
                 }
                 let keyFields = resource.details.filter(\.key)
                 if !keyFields.isEmpty {
                     Section("Details") { ForEach(keyFields, id: \.self) { DetailRow(detail: $0) } }
                 }
-                // Only what Scaleway sends to Cockpit for the product.
-                if resource.hasMetrics || resource.hasLogs {
-                    Section {
-                        if resource.hasMetrics {
-                            NavigationLink("Metrics", value: Destination.metrics(.resource, resource.id))
-                        }
-                        if resource.hasLogs {
-                            NavigationLink("Logs", value: Destination.logs(.resource, resource.id))
-                        }
+                Section {
+                    // Only what Scaleway sends to Cockpit for the product.
+                    if resource.hasMetrics {
+                        NavigationLink("Metrics", value: Destination.metrics(.resource, resource.id))
                     }
+                    if resource.hasLogs {
+                        NavigationLink("Logs", value: Destination.logs(.resource, resource.id))
+                    }
+                    NavigationLink("Activity", value: Destination.activity(.resource, resource.id))
+                }
+                if resource.type == "Managed Database", let region = resource.region {
+                    DatabaseBackupsSection(region: region, instanceID: resource.id, keyIDs: listed.keyIDs)
                 }
                 // Everything Scaleway's list says about it, key fields included.
                 AllFieldsSection(details: resource.details)

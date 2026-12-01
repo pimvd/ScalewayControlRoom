@@ -40,6 +40,7 @@ import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.ServerlessApp
 import com.pvd.scwcontrolroom.kit.formatDuration
 import com.pvd.scwcontrolroom.kit.runID
+import com.pvd.scwcontrolroom.kit.runSummary
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
@@ -80,6 +81,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
     RunButton("Run now", busy = starting) { confirming = true }
     SectionHeader("Runs")
     failure?.let { ProblemBanner(it) }
+    runs?.let(::runSummary)?.let { Footnote(it) }
     when {
         runs == null && failure == null -> Loading()
         runs?.isEmpty() == true -> Footnote("This job has not run yet.")

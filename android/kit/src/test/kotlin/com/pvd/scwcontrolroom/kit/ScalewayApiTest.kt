@@ -301,6 +301,73 @@ class ScalewayApiTest {
         assertFalse("X-Auth-Token" in request.headers)
     }
 
+    @Test fun activityComesFromAuditTrailWithNames() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/audit-trail/v1alpha1/regions/nl-ams/events"] = 200 to """
+            {"events": [{"id": "e1", "recorded_at": "2026-11-30T08:00:00Z", "principal": {"id": "u1"},
+                         "method_name": "ServerAction", "request_body": {"action": "poweroff"}, "status_code": 200,
+                         "source_ip": "84.21.40.17"},
+                        {"id": "e2", "recorded_at": "2026-11-29T08:00:00Z", "principal": {"id": "a1"},
+                         "method_name": "UpdateServer", "status_code": 403},
+                        {"id": "e3", "recorded_at": "2026-11-28T08:00:00Z", "principal": {"id": "x1"},
+                         "method_name": "DeleteServer", "status_code": 200}]}
+            """
+        transport.responses["/iam/v1alpha1/users/u1"] = 200 to """{"id": "u1", "email": "alex@example.com"}"""
+        transport.responses["/iam/v1alpha1/applications/a1"] = 200 to """{"id": "a1", "name": "terraform"}"""
+        val events = ScalewayApi(key, transport).events(Region.NL_AMS, "s1")
+        assertEquals(listOf("Server action: poweroff", "Update server", "Delete server"), events.map { it.action })
+        assertEquals(listOf("alex@example.com", "terraform", "x1"), events.map { it.who })
+        assertEquals(listOf(false, true, false), events.map { it.denied })
+        val query = transport.queries("/audit-trail/v1alpha1/regions/nl-ams/events").first()
+        assertEquals("s1", query["resource_id"])
+        assertEquals("org-1", query["organization_id"])
+        assertTrue("recorded_after" in query)
+    }
+
+    @Test fun databaseBackups() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/rdb/v1/regions/fr-par/backups"] = 200 to """
+            {"database_backups": [{"id": "b1", "name": "auto", "database_name": "orders", "status": "ready",
+              "size": 1200000000, "created_at": "2026-11-30T01:00:00Z", "expires_at": "2026-12-07T01:00:00Z"}]}
+            """
+        val backups = ScalewayApi(key, transport).databaseBackups(Region.FR_PAR, "db1")
+        assertEquals(listOf(DatabaseBackup("auto", "orders", "ready", parseScalewayDate("2026-11-30T01:00:00Z"),
+                                           parseScalewayDate("2026-12-07T01:00:00Z"), 1_200_000_000L)), backups)
+        val query = transport.queries("/rdb/v1/regions/fr-par/backups").first()
+        assertEquals("db1", query["instance_id"])
+        assertEquals("created_at_desc", query["order_by"])
+    }
+
+    @Test fun statusPageIncidentsAndTheRegionsTheyAffect() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/api/v2/incidents/unresolved.json"] = 200 to """
+            {"incidents": [{"name": "[Serverless Containers] - [nl-ams] - a few 5xx", "status": "monitoring",
+                            "shortlink": "https://stspg.io/x", "components": [{"name": "nl-ams-1"}, {"name": "Serverless Container"}]},
+                           {"name": "[GENERATIVE API] model downtime", "status": "investigating", "components": [{"name": "Generative API"}]}]}
+            """
+        val incidents = StatusPage(transport).incidents()
+        assertEquals(listOf("https://stspg.io/x", "https://status.scaleway.com"), incidents.map { it.url })
+        assertTrue(incidents[0].affects(setOf(Region.NL_AMS)))
+        assertFalse(incidents[0].affects(setOf(Region.FR_PAR)))
+        assertFalse(incidents[1].affects(setOf(Region.FR_PAR, Region.NL_AMS)))
+        assertFalse("X-Auth-Token" in transport.requests.first().headers)
+    }
+
+    @Test fun serverlessAppsShowTheirKeyFieldsAndError() = runTest {
+        val transport = FakeTransport()
+        val path = "/containers/v1/regions/fr-par"
+        transport.responses["$path/namespaces"] = 200 to """{"namespaces": [{"id": "n1", "project_id": "p1"}]}"""
+        transport.responses["/functions/v1beta1/regions/fr-par/namespaces"] = 200 to """{"namespaces": []}"""
+        transport.responses["/serverless-jobs/v1alpha1/regions/fr-par/job-definitions"] = 200 to """{"job_definitions": []}"""
+        transport.responses["$path/containers"] = 200 to """
+            {"containers": [{"id": "c1", "name": "api", "status": "error", "namespace_id": "n1",
+                             "error_message": "image not found", "sandbox": "v2", "registry_image": "rg/api:1", "cpu_limit": 1000}]}
+            """
+        val app = ScalewayApi(key, transport).listServerless(Region.FR_PAR).first { it.kind == ServerlessApp.Kind.CONTAINER }
+        assertEquals("image not found", app.error)
+        assertEquals(listOf("Registry image", "CPU limit"), app.details.filter { it.key }.map { it.label })
+    }
+
     @Test fun jobLogsAreFoundByJobDefinition() = runTest {
         val transport = FakeTransport()
         transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = 200 to

@@ -29,7 +29,7 @@ struct RootView: View {
             .tag(AppTab.other)
 
             NavigationStack {
-                CostsView()
+                CostsView().withDestinations()
             }
             .tabItem { Label("Costs", systemImage: "eurosign.circle") }
             .tag(AppTab.costs)
@@ -79,6 +79,7 @@ private extension View {
             case .metrics(let kind, let id): MetricsView(kind: kind, id: id)
             case .metric(let kind, let id, let name): MetricChartView(kind: kind, id: id, name: name)
             case .jobRun(let job, let run): JobRunView(jobID: job, runID: run)
+            case .activity(let kind, let id): ActivityView(kind: kind, id: id)
             }
         }
     }

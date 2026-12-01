@@ -22,6 +22,7 @@ struct InstancesView: View {
     private var list: some View {
         let visible = filterServers(model.servers, query: query, state: filter)
         return List {
+            IncidentBanners()
             ForEach(model.problems.filter { $0.area == .instances }) { problem in
                 ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)")
             }

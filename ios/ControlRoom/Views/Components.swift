@@ -33,6 +33,22 @@ struct ProblemBanner: View {
     }
 }
 
+/// Scaleway's open incidents in the regions of what the keys see; each opens
+/// its page on the status site.
+struct IncidentBanners: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ForEach(model.incidents, id: \.self) { incident in
+            Link(destination: URL(string: incident.url) ?? StatusPage.page) {
+                Label("Scaleway: \(incident.name) (\(incident.status))", systemImage: "exclamationmark.octagon")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
 /// A block of shell commands with a Copy button. On a Mac with the same Apple
 /// account, the copied text can be pasted straight into Terminal.
 struct CommandBlock: View {

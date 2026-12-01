@@ -29,6 +29,8 @@ public enum Destination: Hashable, Sendable {
     case metric(LogKind, String, name: String)
     /// A run of a serverless job.
     case jobRun(job: String, run: String)
+    /// What was done to a resource, from Audit Trail.
+    case activity(LogKind, String)
 }
 
 /// Where a screenshot route ("/costs", "/instance/demo-1",
@@ -57,12 +59,13 @@ public func screenshotDestination(_ route: String) -> (tab: AppTab, path: [Desti
         return (.costs, [])
     case "settings":
         return (.settings, [])
-    case "logs", "metrics", "metric":
+    case "logs", "metrics", "metric", "activity":
         let id = query["id"] ?? ""
         let kind = LogKind(rawValue: query["kind"] ?? "") ?? .instance
         let screen: [Destination] = switch parts[0] {
         case "logs": [.logs(kind, id)]
         case "metrics": [.metrics(kind, id)]
+        case "activity": [.activity(kind, id)]
         default: [.metrics(kind, id), .metric(kind, id, name: query["name"] ?? "")]
         }
         let (job, run) = jobAndRun(id)

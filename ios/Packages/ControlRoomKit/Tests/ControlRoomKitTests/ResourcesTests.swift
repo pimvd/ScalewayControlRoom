@@ -103,6 +103,20 @@ final class ResourcesTests: XCTestCase {
         XCTAssertEqual(details.first?.label, "Usage symmetric encryption")
     }
 
+    func testUnusedResources() {
+        func item(_ json: String) -> [String: JSONValue] { try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)) }
+        let now = parseScalewayDate("2026-12-01T00:00:00Z")!
+        XCTAssertEqual(Resource.unusedReason(item(#"{"status": "available", "references": []}"#), type: "Block volume", now: now), "Not attached")
+        XCTAssertEqual(Resource.unusedReason(item(#"{"status": "in_use", "references": [{"id": "r"}]}"#), type: "Block volume", now: now), "")
+        XCTAssertEqual(Resource.unusedReason(item(#"{"server": null}"#), type: "Flexible IP", now: now), "Not attached")
+        XCTAssertEqual(Resource.unusedReason(item(#"{"server": {"id": "s1"}}"#), type: "Flexible IP", now: now), "")
+        XCTAssertEqual(Resource.unusedReason(item(#"{}"#), type: "Local volume", now: now), "Not attached")
+        XCTAssertEqual(Resource.unusedReason(item(#"{"created_at": "2026-08-01T00:00:00Z"}"#), type: "Block snapshot", now: now),
+                       "Older than 90 days")
+        XCTAssertEqual(Resource.unusedReason(item(#"{"created_at": "2026-11-01T00:00:00Z"}"#), type: "Block snapshot", now: now), "")
+        XCTAssertEqual(Resource.unusedReason(item(#"{"status": "available"}"#), type: "Secret", now: now), "")
+    }
+
     func testDemoResourcesHaveDetails() {
         XCTAssertTrue(Demo.resources.allSatisfy { !$0.details.isEmpty })
     }

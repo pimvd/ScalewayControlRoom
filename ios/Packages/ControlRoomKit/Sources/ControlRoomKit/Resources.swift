@@ -17,9 +17,11 @@ public struct Resource: Identifiable, Hashable, Sendable {
     /// Whether Scaleway sends its metrics and logs to Cockpit (`Product`).
     public var hasMetrics: Bool
     public var hasLogs: Bool
+    /// Why it is billed for nothing ("Not attached"), else empty.
+    public var unused: String
 
     public init(id: String, name: String, type: String, status: String, location: String, projectID: String,
-                details: [Detail] = [], hasMetrics: Bool = false, hasLogs: Bool = false) {
+                details: [Detail] = [], hasMetrics: Bool = false, hasLogs: Bool = false, unused: String = "") {
         self.id = id
         self.name = name
         self.type = type
@@ -29,6 +31,7 @@ public struct Resource: Identifiable, Hashable, Sendable {
         self.details = details
         self.hasMetrics = hasMetrics
         self.hasLogs = hasLogs
+        self.unused = unused
     }
 
     /// The region of a regional or zonal resource; global ones have none.
@@ -184,7 +187,7 @@ extension Resource {
     /// Reads one item of a product's list. Products name their fields a
     /// little differently: the Instance API says `project` and `state`, DNS
     /// zones have no ID, IPs no name.
-    init?(_ item: [String: JSONValue], product: Product, place: String?) {
+    init?(_ item: [String: JSONValue], product: Product, place: String?, now: Date = Date()) {
         // Scaleway's own private DNS zones for VPCs, named by IDs: not managed by anyone.
         if item["domain"]?.string == "privatedns" { return nil }
         let dnsName = item["domain"]?.string.map { domain in
@@ -198,7 +201,24 @@ extension Resource {
                   location: item["zone"]?.string ?? item["region"]?.string ?? place ?? "global",
                   projectID: item["project_id"]?.string ?? item["project"]?.string ?? "",
                   details: Detail.all(in: item, keyFields: product.keyFields),
-                  hasMetrics: product.metrics, hasLogs: product.logs)
+                  hasMetrics: product.metrics, hasLogs: product.logs,
+                  unused: Resource.unusedReason(item, type: product.type, now: now))
+    }
+
+    /// Billed for nothing: a volume or flexible IP attached to nothing, a
+    /// snapshot older than 90 days. Empty otherwise.
+    static func unusedReason(_ item: [String: JSONValue], type: String, now: Date) -> String {
+        switch type {
+        case "Block volume":
+            return item["status"]?.string == "available" && (item["references"]?.array ?? []).isEmpty ? "Not attached" : ""
+        case "Local volume", "Flexible IP":
+            return item["server"]?.object == nil ? "Not attached" : ""
+        case "Block snapshot":
+            guard let created = item["created_at"]?.string.flatMap(parseScalewayDate) else { return "" }
+            return now.timeIntervalSince(created) > 90 * 86400 ? "Older than 90 days" : ""
+        default:
+            return ""
+        }
     }
 }
 
@@ -382,11 +402,14 @@ public struct ResourceRow: Identifiable, Hashable, Sendable {
     public var projectID: String
     public var keyIDs: [String]
     public var destination: Destination
+    /// `Resource.unused`.
+    public var unused = ""
 
     public init(_ listed: Listed<Resource>) {
         let r = listed.item
         self.init(id: r.id, name: r.name, type: r.type, status: r.status, location: r.location, projectID: r.projectID,
                   keyIDs: listed.keyIDs, destination: .resource(r.id))
+        unused = r.unused
     }
 
     public init(_ listed: Listed<Server>) {

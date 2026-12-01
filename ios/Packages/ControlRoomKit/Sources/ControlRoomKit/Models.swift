@@ -75,6 +75,15 @@ public struct ServerlessApp: Identifiable, Hashable, Sendable {
 
         /// "Containers", "Functions", "Jobs".
         public var plural: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() + "s" }
+
+        /// The fields its screen shows first, as `Product.keyFields` does.
+        public var keyFields: [String] {
+            switch self {
+            case .container: ["registry_image", "cpu_limit", "memory_limit", "privacy", "port", "timeout", "updated_at"]
+            case .function: ["runtime", "handler", "cpu_limit", "memory_limit", "privacy", "timeout", "updated_at"]
+            case .job: ["image_uri", "command", "cpu_limit", "memory_limit", "job_timeout", "updated_at"]
+            }
+        }
     }
 
     public var id: String
@@ -86,13 +95,18 @@ public struct ServerlessApp: Identifiable, Hashable, Sendable {
     public var endpoint: String
     public var minScale: Int
     public var maxScale: Int
-    /// A job's cron schedule with its time zone; empty for the others.
-    public var schedule: String
-    /// Every field of its list item, for the "All fields" list.
+    /// A job's cron schedule ("0 3 * * *") and its IANA time zone; empty
+    /// for the others.
+    public var cron: String
+    public var timeZone: String
+    /// What Scaleway says went wrong, when it is in error.
+    public var error: String
+    /// Every field of its list item, the kind's key fields first.
     public var details: [Detail]
 
     public init(id: String, name: String, kind: Kind, status: String, region: Region, projectID: String,
-                endpoint: String, minScale: Int, maxScale: Int, schedule: String = "", details: [Detail] = []) {
+                endpoint: String, minScale: Int, maxScale: Int, cron: String = "", timeZone: String = "",
+                error: String = "", details: [Detail] = []) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -102,9 +116,14 @@ public struct ServerlessApp: Identifiable, Hashable, Sendable {
         self.endpoint = endpoint
         self.minScale = minScale
         self.maxScale = maxScale
-        self.schedule = schedule
+        self.cron = cron
+        self.timeZone = timeZone
+        self.error = error
         self.details = details
     }
+
+    /// "0 3 * * * (Europe/Paris)".
+    public var schedule: String { cron.isEmpty ? "" : "\(cron) (\(timeZone))" }
 
     /// Cockpit labels a job's logs with its definition; their resource_id is
     /// the run.
@@ -216,6 +235,69 @@ public struct FunctionCron: Hashable, Sendable {
         self.name = name
         self.schedule = schedule
         self.status = status
+    }
+}
+
+/// Something done to a resource, from Audit Trail.
+public struct AuditEvent: Hashable, Sendable {
+    public var time: Date
+    /// "Server action: poweroff", "Update container".
+    public var action: String
+    /// The user's email or the application's name, else its ID.
+    public var who: String
+    public var sourceIP: String
+    /// The key was not allowed to do it (403).
+    public var denied: Bool
+
+    public init(time: Date, action: String, who: String, sourceIP: String = "", denied: Bool = false) {
+        self.time = time
+        self.action = action
+        self.who = who
+        self.sourceIP = sourceIP
+        self.denied = denied
+    }
+}
+
+/// A backup of a Managed Database.
+public struct DatabaseBackup: Hashable, Sendable {
+    public var name: String
+    /// The database it holds.
+    public var database: String
+    public var status: String
+    public var created: Date?
+    public var expires: Date?
+    public var size: Int64?
+
+    public init(name: String, database: String, status: String, created: Date?, expires: Date? = nil, size: Int64? = nil) {
+        self.name = name
+        self.database = database
+        self.status = status
+        self.created = created
+        self.expires = expires
+        self.size = size
+    }
+}
+
+/// An open incident on Scaleway's status page.
+public struct Incident: Hashable, Sendable {
+    public var name: String
+    /// investigating, identified, monitoring.
+    public var status: String
+    public var url: String
+    /// Its components' names: zones ("nl-ams-1"), products.
+    public var components: [String]
+
+    public init(name: String, status: String, url: String, components: [String]) {
+        self.name = name
+        self.status = status
+        self.url = url
+        self.components = components
+    }
+
+    /// It names a zone or a region of `regions`, in a component or its title.
+    public func affects(_ regions: Set<Region>) -> Bool {
+        let text = (components + [name]).joined(separator: " ").lowercased()
+        return regions.contains { text.contains($0.rawValue) }
     }
 }
 
@@ -455,6 +537,10 @@ public protocol ScalewayClient: Sendable {
     func startJob(region: Region, jobID: String) async throws
     func stopJobRun(region: Region, id: String) async throws
     func functionCrons(region: Region, functionID: String) async throws -> [FunctionCron]
+    /// What was done to a resource in the last 30 days, newest first.
+    func events(region: Region, resourceID: String) async throws -> [AuditEvent]
+    /// A Managed Database's latest backups, newest first.
+    func databaseBackups(region: Region, instanceID: String) async throws -> [DatabaseBackup]
     /// A GET on a function's endpoint, without the API key: it is not
     /// Scaleway's to see.
     func call(endpoint: String) async throws -> EndpointResponse

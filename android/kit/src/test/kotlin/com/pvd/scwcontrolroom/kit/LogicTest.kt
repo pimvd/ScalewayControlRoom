@@ -120,6 +120,34 @@ class LogicTest {
         assertTrue(config.lines().contains("  external_labels = {"))
     }
 
+    @Test fun nextRun() {
+        val after = parseScalewayDate("2026-12-01T12:00:00Z")!! // a Tuesday
+        // 03:00 in Paris is 02:00 UTC in winter.
+        assertEquals(parseScalewayDate("2026-12-02T02:00:00Z"), nextRun("0 3 * * *", "Europe/Paris", after))
+        assertEquals(parseScalewayDate("2026-12-01T12:15:00Z"), nextRun("*/15 * * * *", "UTC", after))
+        assertEquals(parseScalewayDate("2026-12-07T09:30:00Z"), nextRun("30 9 * * 1-5", "UTC", parseScalewayDate("2026-12-04T10:00:00Z")!!))
+        assertEquals(parseScalewayDate("2027-01-01T00:00:00Z"), nextRun("0 0 1 1 *", "UTC", after))
+        assertEquals(parseScalewayDate("2026-12-06T08:00:00Z"), nextRun("0 8 * * 0", "UTC", after))
+        assertEquals(parseScalewayDate("2026-12-06T08:00:00Z"), nextRun("0 8 * * 7", "UTC", after))
+        assertNull(nextRun("61 * * * *", "UTC", after))
+        assertNull(nextRun("@daily", "UTC", after))
+        assertNull(nextRun("0 0 31 2 *", "UTC", after))
+    }
+
+    @Test fun runSummaryAndAuditActions() {
+        val start = Instant.ofEpochSecond(0)
+        val runs = listOf(
+            JobRun("1", "running", started = start),
+            JobRun("2", "succeeded", started = start, terminated = start.plusSeconds(240)),
+            JobRun("3", "failed", started = start, terminated = start.plusSeconds(30)),
+            JobRun("4", "succeeded", started = start, terminated = start.plusSeconds(300)),
+        )
+        assertEquals("2 of 3 succeeded · typically 5 min", runSummary(runs))
+        assertNull(runSummary(listOf(JobRun("1", "queued"))))
+        assertEquals("Update container", auditAction("UpdateContainer"))
+        assertEquals("Server action: reboot", auditAction("ServerAction", "reboot"))
+    }
+
     @Test fun periods() {
         val now = Instant.ofEpochSecond(1_000_000)
         var period = Period(60, now)
@@ -135,6 +163,8 @@ class LogicTest {
     }
 
     @Test fun screenshotRoutes() {
+        assertEquals(listOf(Destination.Instance("demo-1"), Destination.Activity(LogKind.INSTANCE, "demo-1")),
+                     screenshotDestination("/activity?kind=instance&id=demo-1").second)
         assertEquals(listOf(Destination.Serverless("demo-j1"), Destination.JobRun("demo-j1", "demo-run-3"),
                             Destination.Logs(LogKind.JOB_RUN, "demo-j1/demo-run-3")),
                      screenshotDestination("/logs?kind=jobRun&id=demo-j1/demo-run-3").second)
@@ -282,6 +312,16 @@ class DemoTest {
         val earlier = demo.logs(CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), hourAgo.minusSeconds(3600), hourAgo, emptySet())
         assertEquals(40, earlier.lines.size)
         assertTrue(earlier.lines.all { it.time <= hourAgo })
+    }
+
+    @Test fun theDemoHasActivityBackupsAndUnusedResources() = runTest {
+        val demo = DemoClient(latency = 0)
+        assertEquals("Server action: poweron", demo.events(Region.FR_PAR, "demo-1").first().action)
+        assertEquals(7, demo.databaseBackups(Region.FR_PAR, "demo-r1").size)
+        assertTrue(demo.databaseBackups(Region.FR_PAR, "demo-r3").isEmpty())
+        assertEquals(listOf("demo-r10", "demo-r11", "demo-r12"), Demo.resources.filter { it.unused.isNotEmpty() }.map { it.id })
+        assertNotNull(nextRun(Demo.apps.last().cron, Demo.apps.last().timeZone, Instant.now()))
+        assertTrue(Demo.apps.all { app -> app.details.any { it.key } })
     }
 
     @Test fun demoInstancesAndAppsHaveAllTheirFields() {

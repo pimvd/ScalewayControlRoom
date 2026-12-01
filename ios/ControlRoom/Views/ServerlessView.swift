@@ -20,6 +20,7 @@ struct ServerlessView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
+                    IncidentBanners()
                     ForEach(model.problems.filter { $0.area == .serverless }) { problem in
                         ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)")
                     }
@@ -59,12 +60,16 @@ struct ServerlessDetailView: View {
         if let listed = model.serverless.first(where: { $0.id == id }) {
             let app = listed.item
             List {
+                if !app.error.isEmpty { ProblemBanner(text: app.error) }
                 Section {
                     LabeledContent("Kind", value: "Serverless \(app.kind.rawValue)")
                     LabeledContent(app.kind == .job ? "Last run" : "Status", value: app.status)
                     LabeledContent("Region", value: app.region.rawValue)
                     if app.kind == .job {
                         if !app.schedule.isEmpty { LabeledContent("Schedule", value: app.schedule) }
+                        if let next = nextRun(cron: app.cron, timeZone: app.timeZone, after: Date()) {
+                            LabeledContent("Next run", value: next.formatted(date: .abbreviated, time: .shortened))
+                        }
                     } else {
                         LabeledContent("Scale", value: "\(app.minScale) to \(app.maxScale)")
                     }
@@ -72,12 +77,19 @@ struct ServerlessDetailView: View {
                     LabeledContent("Project", value: app.projectID)
                     LabeledContent("Seen by", value: listed.keyIDs.map(model.label(of:)).joined(separator: ", "))
                 }
+                let keyFields = app.details.filter(\.key)
+                if !keyFields.isEmpty {
+                    Section("Details") { ForEach(keyFields, id: \.self) { DetailRow(detail: $0) } }
+                }
                 Section {
-                    // Cockpit keeps logs for jobs, but no metrics.
+                    // Cockpit keeps logs for jobs, but no metrics; Audit Trail does not cover jobs.
                     if app.kind != .job {
                         NavigationLink("Metrics", value: Destination.metrics(.serverless, app.id))
                     }
                     NavigationLink("Logs", value: Destination.logs(.serverless, app.id))
+                    if app.kind != .job {
+                        NavigationLink("Activity", value: Destination.activity(.serverless, app.id))
+                    }
                 }
                 switch app.kind {
                 case .job: JobRunsSection(listed: listed)

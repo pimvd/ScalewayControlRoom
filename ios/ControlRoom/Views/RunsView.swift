@@ -32,6 +32,7 @@ struct JobRunsSection: View {
         }
         Section("Runs") {
             if let failure { ProblemBanner(text: failure) }
+            if let summary = runs.flatMap(runSummary) { Text(summary).foregroundStyle(.secondary) }
             if let runs {
                 ForEach(runs) { run in
                     NavigationLink(value: Destination.jobRun(job: job.id, run: run.id)) { JobRunRow(run: run) }

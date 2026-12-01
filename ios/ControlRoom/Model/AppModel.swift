@@ -28,6 +28,8 @@ final class AppModel {
     /// The job runs the screens have loaded, by run ID: a run's logs and
     /// metrics screens start on its window.
     private(set) var jobRuns: [String: JobRun] = [:]
+    /// Scaleway's open incidents in the regions of what the keys see.
+    private(set) var incidents: [Incident] = []
 
     private let store = KeyStore()
     private var pricedZones = Set<Zone>()
@@ -179,7 +181,36 @@ final class AppModel {
         } + problems.filter { $0.area == .other && current.map(\.id).contains($0.keyID) }
         loadPrices()
         pollWhileBusy()
+        await loadIncidents()
     }
+
+    /// The regions of everything listed.
+    private var regions: Set<Region> {
+        Set(servers.map(\.item.zone.region) + serverless.map(\.item.region) + resources.compactMap(\.item.region))
+    }
+
+    /// Reads Scaleway's status page. Not for the demo alone: its pictures
+    /// would show whatever is going on that day.
+    private func loadIncidents() async {
+        guard keys.contains(where: { !$0.isDemo }) else { return incidents = [] }
+        guard let all = try? await StatusPage().incidents() else { return }
+        let regions = self.regions
+        incidents = all.filter { $0.affects(regions) }
+    }
+
+    /// Where Audit Trail keeps a resource's events, and the keys that see it.
+    func auditResource(_ kind: LogKind, _ id: String) -> (region: Region, keyIDs: [String])? {
+        switch kind {
+        case .instance: servers.first { $0.id == id }.map { ($0.item.zone.region, $0.keyIDs) }
+        case .serverless: serverless.first { $0.id == id }.map { ($0.item.region, $0.keyIDs) }
+        // Global products' events are kept in Paris.
+        case .resource: resources.first { $0.id == id }.map { ($0.item.region ?? .frPar, $0.keyIDs) }
+        case .jobRun: nil
+        }
+    }
+
+    /// Resources billed for nothing (`Resource.unused`).
+    var unusedResources: [Listed<Resource>] { resources.filter { !$0.item.unused.isEmpty } }
 
     private nonisolated static func list(_ key: APIKey) async -> Listing {
         let api = client(for: key)

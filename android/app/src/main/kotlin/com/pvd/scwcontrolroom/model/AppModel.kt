@@ -7,7 +7,9 @@ import androidx.compose.runtime.setValue
 import com.pvd.scwcontrolroom.kit.ApiException
 import com.pvd.scwcontrolroom.kit.ApiKey
 import com.pvd.scwcontrolroom.kit.CockpitTarget
+import com.pvd.scwcontrolroom.kit.Incident
 import com.pvd.scwcontrolroom.kit.JobRun
+import com.pvd.scwcontrolroom.kit.StatusPage
 import com.pvd.scwcontrolroom.kit.Period
 import com.pvd.scwcontrolroom.kit.jobAndRun
 import com.pvd.scwcontrolroom.kit.Listed
@@ -76,6 +78,10 @@ class AppModel(private val store: KeyStorage) {
     fun label(keyID: String): String = keys.firstOrNull { it.id == keyID }?.label.orEmpty()
 
     fun price(server: Server): Double? = prices["${server.zone.id}/${server.commercialType}"]
+
+    /** Scaleway's open incidents in the regions of what the keys see. */
+    var incidents by mutableStateOf(emptyList<Incident>())
+        private set
 
     /** The job runs the screens have loaded, by run ID: a run's logs and metrics screens start on its window. */
     private val jobRuns = mutableMapOf<String, JobRun>()
@@ -209,7 +215,31 @@ class AppModel(private val store: KeyStorage) {
         }
         loadPrices()
         pollWhileBusy()
+        loadIncidents()
     }
+
+    /** Reads Scaleway's status page. Not for the demo alone: its pictures would show whatever is going on that day. */
+    private suspend fun loadIncidents() {
+        if (keys.none { !it.isDemo }) {
+            incidents = emptyList()
+            return
+        }
+        val all = attempt { StatusPage().incidents() }.getOrNull() ?: return
+        val regions = (servers.map { it.item.zone.region } + serverless.map { it.item.region } + resources.mapNotNull { it.item.region }).toSet()
+        incidents = all.filter { it.affects(regions) }
+    }
+
+    /** Where Audit Trail keeps a resource's events, and the keys that see it. */
+    fun auditResource(kind: LogKind, id: String): Pair<Region, List<String>>? = when (kind) {
+        LogKind.INSTANCE -> servers.firstOrNull { it.id == id }?.let { it.item.zone.region to it.keyIDs }
+        LogKind.SERVERLESS -> serverless.firstOrNull { it.id == id }?.let { it.item.region to it.keyIDs }
+        // Global products' events are kept in Paris.
+        LogKind.RESOURCE -> resources.firstOrNull { it.id == id }?.let { (it.item.region ?: Region.FR_PAR) to it.keyIDs }
+        LogKind.JOB_RUN -> null
+    }
+
+    /** Resources billed for nothing ([Resource.unused]). */
+    val unusedResources: List<Listed<Resource>> get() = resources.filter { it.item.unused.isNotEmpty() }
 
     private suspend fun list(key: ApiKey): Listing = coroutineScope {
         val api = clientFor(key)

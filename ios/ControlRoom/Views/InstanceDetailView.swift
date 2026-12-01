@@ -57,6 +57,10 @@ struct InstanceDetailView: View {
                     HStack { ProgressView(); Text("Waiting for Scaleway…").foregroundStyle(.secondary) }
                 }
             }
+            // Below the actions, which have to fit on the first screen.
+            Section {
+                NavigationLink("Activity", value: Destination.activity(.instance, server.id))
+            }
             AllFieldsSection(details: server.details)
         }
         .navigationTitle(server.name)

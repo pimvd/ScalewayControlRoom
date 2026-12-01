@@ -30,6 +30,8 @@ sealed interface Destination {
     data class Metric(val kind: LogKind, val id: String, val name: String) : Destination
     /** A run of a serverless job. */
     data class JobRun(val job: String, val run: String) : Destination
+    /** What was done to a resource, from Audit Trail. */
+    data class Activity(val kind: LogKind, val id: String) : Destination
 }
 
 /**
@@ -58,12 +60,13 @@ fun screenshotDestination(route: String): Pair<AppTab, List<Destination>> {
         "other" -> AppTab.OTHER to emptyList()
         "costs" -> AppTab.COSTS to emptyList()
         "settings" -> AppTab.SETTINGS to emptyList()
-        "logs", "metrics", "metric" -> {
+        "logs", "metrics", "metric", "activity" -> {
             val id = query["id"].orEmpty()
             val kind = LogKind.of(query["kind"].orEmpty()) ?: LogKind.INSTANCE
             val screen = when (parts[0]) {
                 "logs" -> listOf(Destination.Logs(kind, id))
                 "metrics" -> listOf(Destination.Metrics(kind, id))
+                "activity" -> listOf(Destination.Activity(kind, id))
                 else -> listOf(Destination.Metrics(kind, id), Destination.Metric(kind, id, query["name"].orEmpty()))
             }
             when (kind) {

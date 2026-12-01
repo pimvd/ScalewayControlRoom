@@ -45,6 +45,7 @@ echo &quot;Organization ID: $ORG&quot;</code></pre>
         <li><code>BillingReadOnly</code> at organization level, to see costs.</li>
         <li><code>AllProductsReadOnly</code>, to list serverless apps and every other resource (databases, volumes, IPs, domains, secrets and the rest) and read their logs and metrics from Cockpit. Narrower sets work too: for example <code>ContainersReadOnly</code>, <code>FunctionsReadOnly</code>, <code>ServerlessJobsReadOnly</code> and <code>ObservabilityReadOnly</code> for serverless with its logs and metrics only. Listing secrets shows their names, never their values.</li>
         <li><code>ServerlessJobsFullAccess</code>, only if you want to start and stop serverless job runs from the app.</li>
+        <li><code>AuditTrailReadOnly</code> at organization level, to see who started, stopped or changed a resource (its <em>Activity</em>). With <code>IAMReadOnly</code> too, the app names people and applications instead of showing their IDs.</li>
       </ul>
       Leave out what you do not want: the app hides what its key may not do.</li>
     <li>Open the application, choose <em>API keys → Generate API key</em>, and copy the <strong>secret key</strong>. It is shown only once.</li>

@@ -291,6 +291,88 @@ public func formatMetric(_ value: Double, name: String) -> String {
     return String(format: "%.\(digits)f", value) + perSecond
 }
 
+/// An Audit Trail method as people read it: "UpdateContainer" → "Update
+/// container"; an instance action says which ("Server action: poweroff").
+public func auditAction(_ method: String, body: [String: JSONValue] = [:]) -> String {
+    var words: [String] = []
+    for character in method {
+        if character.isUppercase || words.isEmpty { words.append(String(character)) } else { words[words.count - 1].append(character) }
+    }
+    let text = words.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }.joined(separator: " ")
+    if let action = body["action"]?.string { return "\(text): \(action)" }
+    return text
+}
+
+/// The next time a 5-field cron schedule fires after `after`, in `timeZone`
+/// (IANA; UTC when unknown). Supports `*`, lists, ranges and steps; as in
+/// Vixie cron, when both day fields are restricted either may match. Nil
+/// when it cannot be read or does not fire within a year.
+public func nextRun(cron: String, timeZone: String, after: Date) -> Date? {
+    let fields = cron.split(separator: " ").map(String.init)
+    let ranges = [0...59, 0...23, 1...31, 1...12, 0...7]
+    guard fields.count == 5 else { return nil }
+    var sets: [Set<Int>] = []
+    for (field, range) in zip(fields, ranges) {
+        guard let set = cronValues(field, range) else { return nil }
+        sets.append(set)
+    }
+    let (minutes, hours, days, months) = (sets[0], sets[1], sets[2], sets[3])
+    let weekdays = Set(sets[4].map { $0 % 7 })  // 7 is Sunday too
+    let anyDay = fields[2] == "*", anyWeekday = fields[4] == "*"
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: timeZone) ?? TimeZone(identifier: "UTC")!
+    // From the next whole minute, a day at a time until the day matches,
+    // then the first matching hour and minute in it.
+    var day = calendar.startOfDay(for: after)
+    for _ in 0..<366 {
+        let parts = calendar.dateComponents([.day, .month, .weekday], from: day)
+        let dayMatches = days.contains(parts.day!), weekdayMatches = weekdays.contains(parts.weekday! - 1)
+        let matches = anyDay && anyWeekday ? true
+            : anyDay ? weekdayMatches : anyWeekday ? dayMatches : dayMatches || weekdayMatches
+        if months.contains(parts.month!) && matches {
+            for hour in hours.sorted() {
+                for minute in minutes.sorted() {
+                    if let time = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day), time > after {
+                        return time
+                    }
+                }
+            }
+        }
+        guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return nil }
+        day = next
+    }
+    return nil
+}
+
+private func cronValues(_ field: String, _ range: ClosedRange<Int>) -> Set<Int>? {
+    var values = Set<Int>()
+    for part in field.split(separator: ",") {
+        let pieces = part.split(separator: "/")
+        guard pieces.count <= 2, let step = pieces.count == 2 ? Int(pieces[1]) : 1, step > 0 else { return nil }
+        var low = range.lowerBound, high = range.upperBound
+        if pieces[0] != "*" {
+            let bounds = pieces[0].split(separator: "-").compactMap { Int($0) }
+            guard bounds.count == pieces[0].split(separator: "-").count, (1...2).contains(bounds.count) else { return nil }
+            low = bounds[0]
+            high = bounds.count == 2 ? bounds[1] : (pieces.count == 2 ? range.upperBound : bounds[0])
+        }
+        guard range.contains(low), range.contains(high), low <= high else { return nil }
+        values.formUnion(stride(from: low, through: high, by: step))
+    }
+    return values
+}
+
+/// "18 of 20 succeeded · typically 4 min 12 s": how a job's latest runs went.
+public func runSummary(_ runs: [JobRun]) -> String? {
+    let finished = runs.filter { !$0.isActive }
+    guard !finished.isEmpty else { return nil }
+    let succeeded = finished.filter { $0.state == "succeeded" }
+    var text = "\(succeeded.count) of \(finished.count) succeeded"
+    let durations = succeeded.compactMap { $0.duration() }.sorted()
+    if !durations.isEmpty { text += " · typically " + formatDuration(durations[durations.count / 2]) }
+    return text
+}
+
 /// A run's length: "45 s", "4 min 12 s", "1 h 5 min".
 public func formatDuration(_ seconds: TimeInterval) -> String {
     let s = max(0, Int(seconds.rounded()))
