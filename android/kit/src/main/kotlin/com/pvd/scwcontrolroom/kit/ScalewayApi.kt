@@ -379,26 +379,25 @@ class ScalewayApi(
 
     // Metrics data sources speak the Prometheus HTTP API under /prometheus.
 
-    override suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames {
+    override suspend fun metricNames(target: CockpitTarget, from: Instant, to: Instant): MetricNames {
         val sources = dataSources(target, "metrics")
-        val now = System.currentTimeMillis() / 1000
         val names = sortedSetOf<String>()
         for (base in sources) {
             val response = send(url("prometheus/api/v1/label/__name__/values", mapOf(
-                "match[]" to target.selector, "start" to "${now - minutes * 60}", "end" to "$now",
+                "match[]" to target.selector, "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
             ), base))
             names += response.obj?.arr("data").orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
         }
         return MetricNames(sources.size, names.toList())
     }
 
-    override suspend fun metric(name: String, target: CockpitTarget, minutes: Int): List<MetricSeries> {
-        val now = System.currentTimeMillis() / 1000
+    override suspend fun metric(name: String, target: CockpitTarget, from: Instant, to: Instant): List<MetricSeries> {
+        val step = metricStep(to.epochSecond - from.epochSecond)
         for (base in dataSources(target, "metrics")) {
             val response = send(url("prometheus/api/v1/query_range", mapOf(
-                "query" to metricQuery(name, target.selector, metricStep(minutes)),
-                "start" to "${now - minutes * 60}", "end" to "$now",
-                "step" to metricStep(minutes).toString(),
+                "query" to metricQuery(name, target.selector, step.toInt()),
+                "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
+                "step" to step.toString(),
             ), base))
             // The first source with data is the one that has the metric.
             val series = response.obj?.get("data").obj?.objects("result").orEmpty().mapNotNull { s ->

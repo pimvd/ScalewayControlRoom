@@ -25,6 +25,9 @@ final class AppModel {
     /// "zone/commercialType" → price per hour.
     private(set) var prices: [String: Double] = [:]
     private(set) var refreshing = false
+    /// The job runs the screens have loaded, by run ID: a run's logs and
+    /// metrics screens start on its window.
+    private(set) var jobRuns: [String: JobRun] = [:]
 
     private let store = KeyStore()
     private var pricedZones = Set<Zone>()
@@ -46,6 +49,18 @@ final class AppModel {
         var server: Server?
     }
 
+    func remember(_ runs: [JobRun]) {
+        for run in runs { jobRuns[run.id] = run }
+    }
+
+    /// The period a logs or metrics screen starts on: a job run's own window,
+    /// else the last hour.
+    func startPeriod(_ kind: LogKind, _ id: String) -> Period {
+        guard kind == .jobRun, let run = jobRuns[jobAndRun(id).run] else { return Period() }
+        let window = run.logWindow()
+        return Period(from: window.from, to: window.to)
+    }
+
     func cockpitResource(_ kind: LogKind, _ id: String) -> CockpitResource? {
         switch kind {
         case .instance:
@@ -59,6 +74,13 @@ final class AppModel {
         case .resource:
             guard let listed = resources.first(where: { $0.id == id }), let target = listed.item.cockpitTarget else { return nil }
             return CockpitResource(target: target, keyIDs: listed.keyIDs, server: nil)
+        case .jobRun:
+            // Cockpit labels a run's logs and metrics with the run's ID.
+            let (job, run) = jobAndRun(id)
+            guard let listed = serverless.first(where: { $0.id == job }) else { return nil }
+            let app = listed.item
+            return CockpitResource(target: CockpitTarget(projectID: app.projectID, region: app.region, resourceID: run),
+                                   keyIDs: listed.keyIDs, server: nil)
         }
     }
 

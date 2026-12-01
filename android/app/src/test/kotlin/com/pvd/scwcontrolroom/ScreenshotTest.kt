@@ -54,7 +54,9 @@ class ScreenshotTest {
     @Test fun runsOfTheDemo() {
         for ((route, expected) in listOf(
             "/serverless/demo-j1" to "Run now",
-            "/jobrun?job=demo-j1&id=demo-run-3" to "pg_dump: error",
+            "/jobrun?job=demo-j1&id=demo-run-3" to "PGDATABASE",
+            "/logs?kind=jobRun&id=demo-j1/demo-run-3" to "pg_dump: error",
+            "/metrics?kind=jobRun&id=demo-j1/demo-run-3" to "Memory usage",
             "/serverless/demo-f2" to "every-morning",
         )) {
             open(route) { compose.onAllNodesWithText(expected, substring = true).onFirst().assertExists() }

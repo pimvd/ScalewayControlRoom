@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.Serializable
 
 /** Something listed by its ID, so several keys' lists can be merged. */
@@ -125,6 +126,14 @@ data class JobRun(
     val terminated: Instant? = null,
     val exitCode: Int? = null,
     val error: String = "",
+    /** mVCPU and MB. */
+    val cpuLimit: Int? = null,
+    val memoryLimit: Int? = null,
+    val attempts: Int? = null,
+    /** The command it ran, empty for the image's own. */
+    val command: String = "",
+    /** Name → value, sorted by name. */
+    val environment: List<Pair<String, String>> = emptyList(),
     /** Every field of it, for the "All fields" list. */
     val details: List<Detail> = emptyList(),
 ) : Identified {
@@ -157,6 +166,16 @@ data class JobRun(
                 terminated = item.str("terminated_at")?.let(::parseScalewayDate),
                 exitCode = item.num("exit_code")?.toInt(),
                 error = item.str("error_message").orEmpty(),
+                cpuLimit = item.num("cpu_limit")?.toInt(),
+                memoryLimit = item.num("memory_limit")?.toInt(),
+                attempts = item.num("attempts")?.toInt(),
+                // v1alpha1 has `command`; newer runs also `startup_command` and `args`.
+                command = item.str("command")
+                    ?: (item.arr("startup_command").orEmpty() + item.arr("args").orEmpty())
+                        .mapNotNull { (it as? JsonPrimitive)?.content }.joinToString(" "),
+                environment = item["environment_variables"].obj.orEmpty()
+                    .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.content?.let { name to it } }
+                    .sortedBy { it.first },
                 details = Detail.all(item),
             )
         }
@@ -299,10 +318,10 @@ interface ScalewayClient {
      * the caller keeps the ones that are.
      */
     suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult
-    /** Which metrics Cockpit has for the resource in the last [minutes]. */
-    suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames
-    /** One metric over the last [minutes], oldest first (see [metricQuery]). One series per instance. */
-    suspend fun metric(name: String, target: CockpitTarget, minutes: Int): List<MetricSeries>
+    /** Which metrics Cockpit has for the resource between [from] and [to]. */
+    suspend fun metricNames(target: CockpitTarget, from: Instant, to: Instant): MetricNames
+    /** One metric between [from] and [to], oldest first (see [metricQuery]). One series per instance. */
+    suspend fun metric(name: String, target: CockpitTarget, from: Instant, to: Instant): List<MetricSeries>
 }
 
 fun clientFor(key: ApiKey): ScalewayClient = if (key.isDemo) DemoClient() else ScalewayApi(key)

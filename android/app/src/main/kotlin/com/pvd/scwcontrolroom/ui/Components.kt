@@ -2,6 +2,8 @@ package com.pvd.scwcontrolroom.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -73,6 +75,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.ApiException
 import com.pvd.scwcontrolroom.kit.Detail
+import com.pvd.scwcontrolroom.kit.Period
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.ServerState
 import com.pvd.scwcontrolroom.model.AppModel
@@ -234,20 +241,50 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, icon: (T)
     }
 }
 
+private val pickedFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", java.util.Locale.UK).withZone(ZoneId.systemDefault())
+
 /**
- * From 15 minutes to 30 days: the period of a logs or metrics screen. What a
- * long period shows depends on how long Cockpit keeps the data.
+ * The period of a logs or metrics screen: a preset from 15 minutes to 30
+ * days, or (the calendar segment) dates of one's own.
  */
 @Composable
-fun PeriodPicker(minutes: Int, custom: Boolean = false, onSelect: (Int) -> Unit) {
-    val ranges = listOf(15 to "15m", 60 to "1h", 1440 to "24h", 10080 to "7d", 43200 to "30d") +
-        if (custom) listOf(CUSTOM_PERIOD to "Custom") else emptyList()
-    Segmented(ranges.map { it.first }, minutes, { m -> ranges.first { it.first == m }.second },
-              icon = { if (it == CUSTOM_PERIOD) Icons.Filled.DateRange else null }, onSelect = onSelect)
+fun PeriodPicker(period: Period, onChange: (Period) -> Unit) {
+    val context = LocalContext.current
+    val ranges = Period.presets + (Period.CUSTOM to "Custom")
+    Column {
+        Segmented(ranges.map { it.first }, period.minutes, { m -> ranges.first { it.first == m }.second },
+                  icon = { if (it == Period.CUSTOM) Icons.Filled.DateRange else null }) { onChange(period.select(it)) }
+        if (period.isCustom) {
+            LinkRow("From", trailing = pickedFormat.format(period.from)) {
+                pickDateTime(context, period.from.toEpochMilli(), max = period.to.toEpochMilli()) {
+                    onChange(period.copy(from = Instant.ofEpochMilli(it)))
+                }
+            }
+            LinkRow("To", trailing = pickedFormat.format(period.to)) {
+                pickDateTime(context, period.to.toEpochMilli(), min = period.from.toEpochMilli()) {
+                    onChange(period.copy(to = Instant.ofEpochMilli(it)))
+                }
+            }
+        }
+    }
 }
 
-/** The [PeriodPicker] segment for dates of one's own. */
-const val CUSTOM_PERIOD = 0
+/** A date, then a time, in the phone's time zone, between [min] and [max] (now at most). */
+private fun pickDateTime(context: Context, millis: Long, min: Long = 0, max: Long = System.currentTimeMillis(),
+                         onPick: (Long) -> Unit) {
+    val start = ZonedDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneId.systemDefault())
+    val latest = minOf(max, System.currentTimeMillis())
+    DatePickerDialog(context, { _, year, month, day ->
+        TimePickerDialog(context, { _, hour, minute ->
+            val picked = start.withYear(year).withMonth(month + 1).withDayOfMonth(day).withHour(hour).withMinute(minute)
+                .withSecond(0).withNano(0).toInstant().toEpochMilli()
+            onPick(picked.coerceIn(min, latest))
+        }, start.hour, start.minute, android.text.format.DateFormat.is24HourFormat(context)).show()
+    }, start.year, start.monthValue - 1, start.dayOfMonth).apply {
+        datePicker.maxDate = latest
+        if (min > 0) datePicker.minDate = min
+    }.show()
+}
 
 /** Every field of an item's list entry, collapsed: what Scaleway says about it beyond the summary above. */
 @Composable

@@ -343,27 +343,27 @@ public struct ScalewayAPI: ScalewayClient {
 
     // Metrics data sources speak the Prometheus HTTP API under /prometheus.
 
-    public func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames {
+    public func metricNames(target: CockpitTarget, from: Date, to: Date) async throws -> MetricNames {
         let sources = try await dataSources(target, type: "metrics")
-        let now = Int(Date().timeIntervalSince1970)
         var names = Set<String>()
         for base in sources {
             let response: PrometheusNames = try await send(url("prometheus/api/v1/label/__name__/values", [
                 "match[]": target.selector,
-                "start": String(now - minutes * 60), "end": String(now),
+                "start": String(Int(from.timeIntervalSince1970)), "end": String(Int(to.timeIntervalSince1970)),
             ], base: base))
             names.formUnion(response.data)
         }
         return MetricNames(sources: sources.count, names: names.sorted())
     }
 
-    public func metric(_ name: String, target: CockpitTarget, minutes: Int) async throws -> [MetricSeries] {
-        let now = Int(Date().timeIntervalSince1970)
+    public func metric(_ name: String, target: CockpitTarget, from: Date, to: Date) async throws -> [MetricSeries] {
+        let start = Int(from.timeIntervalSince1970), end = Int(to.timeIntervalSince1970)
+        let step = metricStep(seconds: end - start)
         for base in try await dataSources(target, type: "metrics") {
             let response: PrometheusMatrix = try await send(url("prometheus/api/v1/query_range", [
-                "query": metricQuery(name, selector: target.selector, step: metricStep(minutes: minutes)),
-                "start": String(now - minutes * 60), "end": String(now),
-                "step": String(metricStep(minutes: minutes)),
+                "query": metricQuery(name, selector: target.selector, step: step),
+                "start": String(start), "end": String(end),
+                "step": String(step),
             ], base: base))
             // The first source with data is the one that has the metric.
             let series = response.data.result.filter { !$0.values.isEmpty }.map { s in

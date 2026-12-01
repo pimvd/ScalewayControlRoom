@@ -206,14 +206,18 @@ fun metricQuery(name: String, selector: String, step: Int = 15): String {
  * `_status`, carry their meaning in labels and are always 1.
  */
 fun isChartable(name: String): Boolean =
-    !name.endsWith("_info") && !(name.startsWith("serverless_") && name.endsWith("_status"))
+    !name.endsWith("_info") && !(name.startsWith("serverless_") && name.endsWith("_status")) && ":state_" !in name
 
 /**
  * A readable title: "serverless_container_cpu_usage_ratio" → "CPU usage".
  * The value already shows the unit, so "bytes" goes where enough is left.
+ * A recording rule ("serverless_job_run:memory_usage_bytes",
+ * "…:cpu_usage_seconds_total:rate30s") is titled by its middle part.
  */
 fun metricTitle(name: String): String {
-    val words = name.replace(Regex("^serverless_(container|function|job)_"), "").split("_").toMutableList()
+    val parts = name.split(":")
+    val metric = if (parts.size > 1) parts[1] else name
+    val words = metric.replace(Regex("^serverless_(container|function|job)_"), "").split("_").toMutableList()
     if (words.size > 1 && words.last() in listOf("total", "ratio")) words.removeAt(words.lastIndex)
     if (words.size > 2 && words.last() == "bytes") words.removeAt(words.lastIndex)
     val title = words.joinToString(" ") { if (it in listOf("cpu", "http")) it.uppercase() else it }
@@ -224,11 +228,41 @@ fun metricTitle(name: String): String {
 fun instanceLabel(instance: String): String = instance.split("-").lastOrNull { it.isNotEmpty() } ?: instance
 
 /** About a hundred points over the period, never closer than 15 seconds. */
-fun metricStep(minutes: Int): Int = maxOf(15, minutes * 60 / 100)
+fun metricStep(seconds: Long): Long = maxOf(15L, seconds / 100)
+
+/**
+ * The period of a logs or metrics screen: the last [minutes] up to now, or
+ * custom dates (`minutes == CUSTOM`).
+ */
+data class Period(val minutes: Int, val from: Instant, val to: Instant) {
+    constructor(minutes: Int = 60, now: Instant = Instant.now()) : this(minutes, now.minusSeconds(minutes * 60L), now)
+    constructor(from: Instant, to: Instant) : this(CUSTOM, from, to)
+
+    val isCustom: Boolean get() = minutes == CUSTOM
+
+    /** What to ask Cockpit for: the custom dates, or the last [minutes]. */
+    fun window(now: Instant = Instant.now()): Pair<Instant, Instant> =
+        if (isCustom) from to to else now.minusSeconds(minutes * 60L) to now
+
+    /** Beyond a day, a time alone does not say which day. */
+    val spansDays: Boolean
+        get() = window().let { (from, to) -> to.epochSecond - from.epochSecond > 86400 }
+
+    /** Picks a preset or custom; custom dates start as the period they replace. */
+    fun select(minutes: Int, now: Instant = Instant.now()): Period =
+        if (minutes == CUSTOM && !isCustom) window(now).let { (from, to) -> Period(CUSTOM, from, to) } else copy(minutes = minutes)
+
+    companion object {
+        const val CUSTOM = 0
+        /** From 15 minutes to 30 days. What a long period shows depends on how long Cockpit keeps the data. */
+        val presets = listOf(15 to "15m", 60 to "1h", 1440 to "24h", 10080 to "7d", 43200 to "30d")
+    }
+}
 
 /** A value in the unit its name suggests, per second for counters. */
 fun formatMetric(value: Double, name: String): String {
-    val perSecond = if (isCounter(name)) "/s" else ""
+    // A counter is shown as its rate; a recording rule may be a rate already.
+    val perSecond = if (isCounter(name) || ":rate" in name) "/s" else ""
     if (value == 0.0) return "0$perSecond"
     if (isInstanceCount(name)) return fixed(value, 0)
     if (name.contains("bytes")) {

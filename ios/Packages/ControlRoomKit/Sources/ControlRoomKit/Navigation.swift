@@ -4,9 +4,19 @@ public enum AppTab: String, Hashable, Sendable {
     case instances, serverless, other, costs, settings
 }
 
-/// Which kind of resource a logs or metrics screen is for.
+/// Which kind of resource a logs or metrics screen is for. A job run's ID
+/// is "<job ID>/<run ID>" (`runID(job:run:)`).
 public enum LogKind: String, Hashable, Sendable {
-    case instance, serverless, resource
+    case instance, serverless, resource, jobRun
+}
+
+/// The logs and metrics ID of a job run.
+public func runID(job: String, run: String) -> String { "\(job)/\(run)" }
+
+/// The job and run of a job run's logs and metrics ID.
+public func jobAndRun(_ id: String) -> (job: String, run: String) {
+    let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
+    return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
 }
 
 /// Screens pushed onto a tab's navigation stack.
@@ -55,10 +65,12 @@ public func screenshotDestination(_ route: String) -> (tab: AppTab, path: [Desti
         case "metrics": [.metrics(kind, id)]
         default: [.metrics(kind, id), .metric(kind, id, name: query["name"] ?? "")]
         }
+        let (job, run) = jobAndRun(id)
         return switch kind {
         case .instance: (.instances, [.instance(id)] + screen)
         case .serverless: (.serverless, [.serverless(id)] + screen)
         case .resource: (.other, [.resource(id)] + screen)
+        case .jobRun: (.serverless, [.serverless(job), .jobRun(job: job, run: run)] + screen)
         }
     default:
         return (.instances, [])

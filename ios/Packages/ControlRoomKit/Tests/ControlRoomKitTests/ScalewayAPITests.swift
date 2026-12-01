@@ -301,6 +301,7 @@ final class ScalewayAPITests: XCTestCase {
         XCTAssertEqual(runs[0].duration(), 31)
         XCTAssertFalse(runs[0].isActive)
         XCTAssertTrue(runs[0].details.contains { $0.label == "CPU limit" })
+        XCTAssertEqual(runs[0].cpuLimit, 1000)
         let query = transport.queries(for: "\(path)/job-runs").first!
         XCTAssertEqual(query["job_definition_id"], "j1")
         XCTAssertEqual(query["order_by"], "created_at_desc")
@@ -355,18 +356,21 @@ final class ScalewayAPITests: XCTestCase {
         let api = ScalewayAPI(key: key, transport: transport)
         let target = CockpitTarget(projectID: "p", region: .frPar, resourceID: "r1")
 
-        let names = try await api.metricNames(target: target, minutes: 60)
+        let to = Date(timeIntervalSince1970: 1_700_003_600), from = Date(timeIntervalSince1970: 1_700_000_000)
+        let names = try await api.metricNames(target: target, from: from, to: to)
         XCTAssertEqual(names.names, ["cpu_usage_ratio", "requests_total"])
         XCTAssertEqual(transport.queries(for: "/prometheus/api/v1/label/__name__/values").first?["match[]"], #"{resource_id="r1"}"#)
         XCTAssertEqual(transport.queries(for: "/cockpit/v1/regions/fr-par/data-sources").first?["types"], "metrics")
 
-        let series = try await api.metric("requests_total", target: target, minutes: 60)
+        let series = try await api.metric("requests_total", target: target, from: from, to: to)
         XCTAssertEqual(series.map(\.instance), ["app-a", "app-b"])
         XCTAssertEqual(series[1].points.map(\.value), [0.25, 0.5])
         XCTAssertEqual(series[1].points.last?.time, Date(timeIntervalSince1970: 1_700_000_060.5))
         let query = transport.queries(for: "/prometheus/api/v1/query_range").first!
         XCTAssertEqual(query["query"], #"sum by (resource_instance) (rate(requests_total{resource_id="r1"}[5m]))"#)
         XCTAssertEqual(query["step"], "36")
+        XCTAssertEqual(query["start"], "1700000000")
+        XCTAssertEqual(query["end"], "1700003600")
     }
 
     func testListsFollowPagesUntilAShortOne() async throws {

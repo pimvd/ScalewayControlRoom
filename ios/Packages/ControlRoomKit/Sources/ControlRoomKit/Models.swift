@@ -124,11 +124,21 @@ public struct JobRun: Identifiable, Hashable, Sendable {
     public var terminated: Date?
     public var exitCode: Int?
     public var error: String
+    /// mVCPU and MB.
+    public var cpuLimit: Int?
+    public var memoryLimit: Int?
+    public var attempts: Int?
+    /// The command it ran, empty for the image's own.
+    public var command: String
+    /// Name → value, sorted by name.
+    public var environment: [(name: String, value: String)]
     /// Every field of it, for the "All fields" list.
     public var details: [Detail]
 
     public init(id: String, state: String, created: Date? = nil, started: Date? = nil, terminated: Date? = nil,
-                exitCode: Int? = nil, error: String = "", details: [Detail] = []) {
+                exitCode: Int? = nil, error: String = "", cpuLimit: Int? = nil, memoryLimit: Int? = nil,
+                attempts: Int? = nil, command: String = "", environment: [(name: String, value: String)] = [],
+                details: [Detail] = []) {
         self.id = id
         self.state = state
         self.created = created
@@ -136,7 +146,21 @@ public struct JobRun: Identifiable, Hashable, Sendable {
         self.terminated = terminated
         self.exitCode = exitCode
         self.error = error
+        self.cpuLimit = cpuLimit
+        self.memoryLimit = memoryLimit
+        self.attempts = attempts
+        self.command = command
+        self.environment = environment
         self.details = details
+    }
+
+    public static func == (a: JobRun, b: JobRun) -> Bool {
+        a.id == b.id && a.state == b.state && a.terminated == b.terminated && a.details == b.details
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(state)
     }
 
     /// Not finished yet: it can be stopped, and the screens keep checking.
@@ -169,6 +193,15 @@ public struct JobRun: Identifiable, Hashable, Sendable {
                   terminated: item["terminated_at"]?.string.flatMap(parseScalewayDate),
                   exitCode: item["exit_code"]?.number.map { Int($0) },
                   error: item["error_message"]?.string ?? "",
+                  cpuLimit: item["cpu_limit"]?.number.map { Int($0) },
+                  memoryLimit: item["memory_limit"]?.number.map { Int($0) },
+                  attempts: item["attempts"]?.number.map { Int($0) },
+                  // v1alpha1 has `command`; newer runs also `startup_command` and `args`.
+                  command: item["command"]?.string
+                      ?? ((item["startup_command"]?.array ?? []) + (item["args"]?.array ?? [])).compactMap(\.string).joined(separator: " "),
+                  environment: (item["environment_variables"]?.object ?? [:])
+                      .compactMap { name, value in value.string.map { (name, $0) } }
+                      .sorted { $0.name < $1.name },
                   details: Detail.all(in: item))
     }
 }
@@ -433,11 +466,11 @@ public protocol ScalewayClient: Sendable {
     /// Loki is asked only for lines that may be at those levels (`logQuery`);
     /// the caller keeps the ones that are.
     func logs(target: CockpitTarget, from: Date, to: Date, levels: Set<LogLevel>) async throws -> LogResult
-    /// Which metrics Cockpit has for the resource in the last `minutes`.
-    func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames
+    /// Which metrics Cockpit has for the resource between `from` and `to`.
+    func metricNames(target: CockpitTarget, from: Date, to: Date) async throws -> MetricNames
     /// One metric over the last `minutes`, oldest first (see `metricQuery`).
     /// One series per instance.
-    func metric(_ name: String, target: CockpitTarget, minutes: Int) async throws -> [MetricSeries]
+    func metric(_ name: String, target: CockpitTarget, from: Date, to: Date) async throws -> [MetricSeries]
 }
 
 public func client(for key: APIKey) -> ScalewayClient {

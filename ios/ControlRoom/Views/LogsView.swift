@@ -6,9 +6,8 @@ struct LogsView: View {
     @Environment(ProStore.self) private var pro
     var kind: LogKind
     var id: String
-    @State private var minutes = 60
-    @State private var from = Date().addingTimeInterval(-3600)
-    @State private var to = Date()
+    /// Set when the screen appears: a job run's own window, else the last hour.
+    @State private var period: Period?
     /// Empty: every line.
     @State private var levels: Set<LogLevel> = []
     @State private var result: LogResult?
@@ -16,7 +15,6 @@ struct LogsView: View {
     @State private var loading = false
 
     private var resource: AppModel.CockpitResource? { model.cockpitResource(kind, id) }
-    private var isCustom: Bool { minutes == PeriodPicker.custom }
     private var lines: [LogLine] { (result?.lines ?? []).filter { levels.isEmpty || levels.contains($0.level) } }
 
     var body: some View {
@@ -31,25 +29,21 @@ struct LogsView: View {
         }
         .navigationTitle("Logs")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(minutes)-\(isCustom ? "\(from)-\(to)" : "")-\(levels.map(\.rawValue).sorted())-\(resource != nil)") {
+        .onAppear { if period == nil { period = model.startPeriod(kind, id) } }
+        .task(id: "\(String(describing: period))-\(levels.map(\.rawValue).sorted())-\(resource != nil)") {
             await load()
         }
     }
 
     private var list: some View {
         List {
-            PeriodPicker(minutes: $minutes, custom: true)
-            if isCustom {
-                DatePicker("From", selection: $from, in: ...to)
-                DatePicker("To", selection: $to, in: from...Date())
-            }
+            PeriodPicker(period: Binding(get: { period ?? Period() }, set: { period = $0 }))
             levelFilter
 
             if let failure { ProblemBanner(text: failure) }
             if loading && result == nil { ProgressView() }
 
-            // Beyond a day, the time alone does not say which day.
-            let showDay = window.to.timeIntervalSince(window.from) > 86400
+            let showDay = period?.spansDays ?? false
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 LogLineRow(line: line, showDay: showDay)
             }
@@ -68,12 +62,6 @@ struct LogsView: View {
             }
         }
         .refreshable { await load() }
-        // Custom dates start as the period they replace.
-        .onChange(of: minutes) { old, new in
-            guard new == PeriodPicker.custom else { return }
-            to = Date()
-            from = to.addingTimeInterval(-Double(old) * 60)
-        }
     }
 
     /// One toggle per level; none on shows every line.
@@ -94,18 +82,13 @@ struct LogsView: View {
         .listRowInsets(EdgeInsets())
     }
 
-    /// The custom dates, or the last `minutes` up to now.
-    private var window: (from: Date, to: Date) {
-        isCustom ? (from, to) : (Date().addingTimeInterval(-Double(minutes) * 60), Date())
-    }
-
     private func load() async {
-        guard let resource else { return }
+        guard let resource, let period else { return }
         let target = resource.target
         loading = true
         defer { loading = false }
         failure = nil
-        let (from, to) = window
+        let (from, to) = period.window()
         let levels = self.levels
         do {
             result = try await model.withKeys(resource.keyIDs) {

@@ -120,7 +120,24 @@ class LogicTest {
         assertTrue(config.lines().contains("  external_labels = {"))
     }
 
+    @Test fun periods() {
+        val now = Instant.ofEpochSecond(1_000_000)
+        var period = Period(60, now)
+        assertEquals(now.minusSeconds(3600), period.window(now).first)
+        assertFalse(period.spansDays)
+        // Custom dates start as the period they replace.
+        period = period.select(Period.CUSTOM, now)
+        assertTrue(period.isCustom)
+        assertEquals(now, period.window(now.plusSeconds(500)).second)
+        period = period.select(10080, now)
+        assertTrue(period.spansDays)
+        assertEquals(now.plusSeconds(90), Period(now, now.plusSeconds(90)).window().second)
+    }
+
     @Test fun screenshotRoutes() {
+        assertEquals(listOf(Destination.Serverless("demo-j1"), Destination.JobRun("demo-j1", "demo-run-3"),
+                            Destination.Logs(LogKind.JOB_RUN, "demo-j1/demo-run-3")),
+                     screenshotDestination("/logs?kind=jobRun&id=demo-j1/demo-run-3").second)
         assertEquals(listOf(Destination.Serverless("demo-j1"), Destination.JobRun("demo-j1", "demo-run-0")),
                      screenshotDestination("/jobrun?job=demo-j1&id=demo-run-0").second)
         assertEquals(AppTab.INSTANCES, screenshotDestination("/").first)
@@ -148,11 +165,11 @@ class LogicTest {
                      metricQuery("serverless_container_instances_total", selector))
         assertEquals("2", formatMetric(2.0, "serverless_container_instances_total"))
         assertTrue(isCounter("serverless_container_receive_bytes_total"))
-        assertEquals(15, metricStep(15))
-        assertEquals(864, metricStep(1440))
+        assertEquals(15L, metricStep(900))
+        assertEquals(864L, metricStep(86400))
         // Over 30 days the points are hours apart: the rate covers each gap.
         assertEquals("""sum by (resource_instance) (rate(http_requests_total{resource_id="r"}[25920s]))""",
-                     metricQuery("http_requests_total", selector, metricStep(43200)))
+                     metricQuery("http_requests_total", selector, metricStep(2_592_000).toInt()))
     }
 
     @Test fun serverlessKindsHaveTabLabels() {
@@ -163,6 +180,13 @@ class LogicTest {
         assertEquals("CPU usage", metricTitle("serverless_container_cpu_usage_ratio"))
         assertEquals("Receive bytes", metricTitle("serverless_container_receive_bytes_total"))
         assertEquals("Instances", metricTitle("serverless_container_instances_total"))
+        // Job runs: Scaleway's recording rules.
+        assertEquals("Memory usage", metricTitle("serverless_job_run:memory_usage_bytes"))
+        assertEquals("CPU usage seconds", metricTitle("serverless_job_run:cpu_usage_seconds_total:rate30s"))
+        assertEquals("0.250/s", formatMetric(0.25, "serverless_job_run:cpu_usage_seconds_total:rate30s"))
+        assertFalse(isCounter("serverless_job_run:cpu_usage_seconds_total:rate30s"))
+        assertFalse(isChartable("serverless_job_run:state_failed"))
+        assertTrue(isChartable("serverless_job_run:memory_usage_bytes"))
         assertEquals("Node load1", metricTitle("node_load1"))
         assertEquals("Memory usage", metricTitle("serverless_container_memory_usage_bytes"))
         assertEquals("HTTP requests", metricTitle("http_requests_total"))
@@ -201,6 +225,15 @@ class DemoTest {
         val (from, to) = failed.logWindow()
         val logs = demo.logs(CockpitTarget("tooling", Region.FR_PAR, failed.id), from, to, emptySet())
         assertTrue(logs.lines.any { it.level == LogLevel.ERROR })
+        assertEquals(listOf("BACKUP_BUCKET", "PGDATABASE", "PGHOST"), failed.environment.map { it.first })
+        assertEquals(1, failed.attempts)
+        assertEquals("/usr/local/bin/backup.sh", failed.command)
+        val runTarget = CockpitTarget("tooling", Region.FR_PAR, failed.id)
+        val names = demo.metricNames(runTarget, from, to)
+        assertTrue(names.names.any { isChartable(it) })
+        val memory = demo.metric(names.names[1], runTarget, from, to)
+        assertEquals(1, memory.size)
+        assertTrue(memory[0].points.size > 3)
         assertTrue(demo.jobRuns(Region.FR_PAR, "demo-f1").isEmpty())
 
         demo.startJob(Region.FR_PAR, "demo-j1")
@@ -231,9 +264,10 @@ class DemoTest {
 
     @Test fun serverlessAppsHaveMetricsAndInstancesDoNot() = runTest {
         val demo = DemoClient(latency = 0)
-        assertFalse(demo.metricNames(CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), 60).names.isEmpty())
-        assertTrue(demo.metricNames(CockpitTarget("webshop", Region.FR_PAR, "demo-3"), 60).names.isEmpty())
-        val series = demo.metric("cpu_usage_ratio", CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), 60)
+        val hourAgo = Instant.now().minusSeconds(3600)
+        assertFalse(demo.metricNames(CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), hourAgo, Instant.now()).names.isEmpty())
+        assertTrue(demo.metricNames(CockpitTarget("webshop", Region.FR_PAR, "demo-3"), hourAgo, Instant.now()).names.isEmpty())
+        val series = demo.metric("cpu_usage_ratio", CockpitTarget("webshop", Region.FR_PAR, "demo-c1"), hourAgo, Instant.now())
         assertTrue(series.first().points.size > 50)
     }
 

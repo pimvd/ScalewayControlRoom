@@ -114,17 +114,21 @@ public struct DemoClient: ScalewayClient {
         return LogResult(sources: 1, lines: Demo.logs(for: target.resourceID, end: min(to, Date())).filter { $0.time >= from })
     }
 
-    public func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames {
+    public func metricNames(target: CockpitTarget, from: Date, to: Date) async throws -> MetricNames {
         try await Task.sleep(for: latency)
+        if target.resourceID.hasPrefix("demo-run-") { return MetricNames(sources: 1, names: Demo.runMetricNames) }
         let hasMetrics = Demo.apps.contains { $0.id == target.resourceID }
         return MetricNames(sources: 1, names: hasMetrics ? Demo.metricNames : [])
     }
 
-    public func metric(_ name: String, target: CockpitTarget, minutes: Int) async throws -> [MetricSeries] {
+    public func metric(_ name: String, target: CockpitTarget, from: Date, to: Date) async throws -> [MetricSeries] {
         try await Task.sleep(for: latency)
-        let points = Demo.metric(name, minutes: minutes, now: Date())
-        // The instance count is for the app as a whole; the rest per instance.
-        if name == "instances" { return [MetricSeries(instance: "", points: points)] }
+        let points = Demo.metric(name, from: from, to: min(to, Date()))
+        // The instance count is for the app as a whole, a run is one; the
+        // rest per instance.
+        if name == "instances" || target.resourceID.hasPrefix("demo-run-") {
+            return [MetricSeries(instance: "", points: points)]
+        }
         return [("deployment-7f9c-k2x8p", 1.0), ("deployment-7f9c-q4m1z", 0.7)].map { instance, share in
             MetricSeries(instance: instance, points: points.map { MetricPoint(time: $0.time, value: $0.value * share) })
         }
@@ -341,19 +345,24 @@ public enum Demo {
     ]
 
     static let metricNames = ["cpu_usage_ratio", "http_requests_total", "instances", "memory_usage_bytes"]
+    /// Scaleway's recording rules for job runs.
+    static let runMetricNames = ["serverless_job_run:cpu_usage_seconds_total:rate30s", "serverless_job_run:memory_usage_bytes",
+                                 "serverless_job_run:state_succeeded"]
 
     /// A plausible day of traffic: a slow wave with some wobble.
-    static func metric(_ name: String, minutes: Int, now: Date) -> [MetricPoint] {
+    static func metric(_ name: String, from: Date, to: Date) -> [MetricPoint] {
         let (base, swing): (Double, Double) = switch name {
         case "cpu_usage_ratio": (0.35, 0.2)
         case "http_requests_total": (40, 25)
         case "instances": (2, 1)
+        case _ where name.contains("cpu_usage_seconds"): (0.4, 0.15)
         default: (180_000_000, 60_000_000)
         }
-        let step = Double(metricStep(minutes: minutes))
-        let count = minutes * 60 / Int(step)
+        let seconds = max(0, Int(to.timeIntervalSince(from)))
+        let step = Double(metricStep(seconds: seconds))
+        let count = seconds / Int(step)
         return (0...count).map { i in
-            let time = now.addingTimeInterval(-Double(count - i) * step)
+            let time = to.addingTimeInterval(-Double(count - i) * step)
             let phase = time.timeIntervalSince1970 / 3600
             var value = base + swing * sin(phase / 2) + swing * 0.3 * sin(phase * 7)
             if name == "instances" { value = value.rounded() }
@@ -390,7 +399,8 @@ public enum Demo {
         let json = """
             {"id": "\(id)", "state": "\(state)", \(date("created_at", created))\(date("started_at", started))\(date("terminated_at", terminated))\(duration)
              \(exitCode.map { "\"exit_code\": \($0), " } ?? "")\(error.isEmpty ? "" : "\"error_message\": \"\(error)\", ")
-             "job_definition_id": "\(backupJob)", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh"}
+             "job_definition_id": "\(backupJob)", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh", "attempts": 1,
+             "environment_variables": {"PGHOST": "orders-db.internal", "PGDATABASE": "orders", "BACKUP_BUCKET": "backups"}}
             """
         return JobRun(try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)))!
     }

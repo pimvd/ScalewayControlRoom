@@ -273,6 +273,7 @@ class ScalewayApiTest {
         assertEquals(31.0, runs[0].duration()!!, 0.001)
         assertFalse(runs[0].isActive)
         assertTrue(runs[0].details.any { it.label == "CPU limit" })
+        assertEquals(1000, runs[0].cpuLimit)
         val query = transport.queries("$path/job-runs").first()
         assertEquals("j1", query["job_definition_id"])
         assertEquals("created_at_desc", query["order_by"])
@@ -324,18 +325,22 @@ class ScalewayApiTest {
         val api = ScalewayApi(key, transport)
         val target = CockpitTarget("p", Region.FR_PAR, "r1")
 
-        val names = api.metricNames(target, 60)
+        val from = Instant.ofEpochSecond(1_700_000_000)
+        val to = Instant.ofEpochSecond(1_700_003_600)
+        val names = api.metricNames(target, from, to)
         assertEquals(listOf("cpu_usage_ratio", "requests_total"), names.names)
         assertEquals("""{resource_id="r1"}""", transport.queries("/prometheus/api/v1/label/__name__/values").first()["match[]"])
         assertEquals("metrics", transport.queries("/cockpit/v1/regions/fr-par/data-sources").first()["types"])
 
-        val series = api.metric("requests_total", target, 60)
+        val series = api.metric("requests_total", target, from, to)
         assertEquals(listOf("app-a", "app-b"), series.map { it.instance })
         assertEquals(listOf(0.25, 0.5), series[1].points.map { it.value })
         assertEquals(Instant.ofEpochMilli(1_700_000_060_500), series[1].points.last().time)
         val query = transport.queries("/prometheus/api/v1/query_range").first()
         assertEquals("""sum by (resource_instance) (rate(requests_total{resource_id="r1"}[5m]))""", query["query"])
         assertEquals("36", query["step"])
+        assertEquals("1700000000", query["start"])
+        assertEquals("1700003600", query["end"])
     }
 
     @Test fun listsFollowPagesUntilAShortOne() = runTest {

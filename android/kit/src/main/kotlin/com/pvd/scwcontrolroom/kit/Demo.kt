@@ -108,17 +108,18 @@ class DemoClient(private val latency: Long = 300, private val settle: Long = 300
         return LogResult(1, Demo.logs(target.resourceID, minOf(to, Instant.now())).filter { it.time >= from })
     }
 
-    override suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames {
+    override suspend fun metricNames(target: CockpitTarget, from: Instant, to: Instant): MetricNames {
         delay(latency)
+        if (target.resourceID.startsWith("demo-run-")) return MetricNames(1, Demo.runMetricNames)
         val hasMetrics = Demo.apps.any { it.id == target.resourceID }
         return MetricNames(1, if (hasMetrics) Demo.metricNames else emptyList())
     }
 
-    override suspend fun metric(name: String, target: CockpitTarget, minutes: Int): List<MetricSeries> {
+    override suspend fun metric(name: String, target: CockpitTarget, from: Instant, to: Instant): List<MetricSeries> {
         delay(latency)
-        val points = Demo.metric(name, minutes, Instant.now())
-        // The instance count is for the app as a whole; the rest per instance.
-        if (name == "instances") return listOf(MetricSeries("", points))
+        val points = Demo.metric(name, from, minOf(to, Instant.now()))
+        // The instance count is for the app as a whole, a run is one; the rest per instance.
+        if (name == "instances" || target.resourceID.startsWith("demo-run-")) return listOf(MetricSeries("", points))
         return listOf("deployment-7f9c-k2x8p" to 1.0, "deployment-7f9c-q4m1z" to 0.7).map { (instance, share) ->
             MetricSeries(instance, points.map { it.copy(value = it.value * share) })
         }
@@ -337,19 +338,24 @@ object Demo {
     )
 
     val metricNames = listOf("cpu_usage_ratio", "http_requests_total", "instances", "memory_usage_bytes")
+    /** Scaleway's recording rules for job runs. */
+    val runMetricNames = listOf("serverless_job_run:cpu_usage_seconds_total:rate30s", "serverless_job_run:memory_usage_bytes",
+                                "serverless_job_run:state_succeeded")
 
     /** A plausible day of traffic: a slow wave with some wobble. */
-    fun metric(name: String, minutes: Int, now: Instant): List<MetricPoint> {
-        val (base, swing) = when (name) {
-            "cpu_usage_ratio" -> 0.35 to 0.2
-            "http_requests_total" -> 40.0 to 25.0
-            "instances" -> 2.0 to 1.0
+    fun metric(name: String, from: Instant, to: Instant): List<MetricPoint> {
+        val (base, swing) = when {
+            name == "cpu_usage_ratio" -> 0.35 to 0.2
+            name == "http_requests_total" -> 40.0 to 25.0
+            name == "instances" -> 2.0 to 1.0
+            "cpu_usage_seconds" in name -> 0.4 to 0.15
             else -> 180_000_000.0 to 60_000_000.0
         }
-        val step = metricStep(minutes).toLong()
-        val count = minutes * 60 / step
+        val seconds = maxOf(0L, to.epochSecond - from.epochSecond)
+        val step = metricStep(seconds)
+        val count = seconds / step
         return (0..count).map { i ->
-            val time = now.minusSeconds((count - i) * step)
+            val time = to.minusSeconds((count - i) * step)
             val phase = time.epochSecond / 3600.0
             var value = base + swing * sin(phase / 2) + swing * 0.3 * sin(phase * 7)
             if (name == "instances") value = Math.rint(value)
@@ -385,7 +391,8 @@ object Demo {
         val json = """
             {"id": "$id", "state": "$state", ${date("created_at", created)}${date("started_at", started)}${date("terminated_at", terminated)}$duration
              ${exitCode?.let { "\"exit_code\": $it, " }.orEmpty()}${if (error.isEmpty()) "" else "\"error_message\": \"$error\", "}
-             "job_definition_id": "$BACKUP_JOB", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh"}
+             "job_definition_id": "$BACKUP_JOB", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh", "attempts": 1,
+             "environment_variables": {"PGHOST": "orders-db.internal", "PGDATABASE": "orders", "BACKUP_BUCKET": "backups"}}
             """
         return JobRun.parse(Json.parseToJsonElement(json).jsonObject)!!
     }

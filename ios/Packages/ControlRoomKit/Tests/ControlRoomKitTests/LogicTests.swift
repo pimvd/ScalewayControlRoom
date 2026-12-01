@@ -101,7 +101,24 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(Commands.alloyConfig(for: s).contains("sudo chmod 640 /etc/alloy/config.alloy"))
     }
 
+    func testPeriods() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var period = Period(minutes: 60, now: now)
+        XCTAssertEqual(period.window(now: now).from, now.addingTimeInterval(-3600))
+        XCTAssertFalse(period.spansDays)
+        // Custom dates start as the period they replace.
+        period.select(Period.custom, now: now)
+        XCTAssertTrue(period.isCustom)
+        XCTAssertEqual(period.window(now: now.addingTimeInterval(500)).to, now)
+        period.select(10080, now: now)
+        XCTAssertTrue(period.spansDays)
+        let run = Period(from: now, to: now.addingTimeInterval(90))
+        XCTAssertEqual(run.window().to, now.addingTimeInterval(90))
+    }
+
     func testScreenshotRoutes() {
+        XCTAssertEqual(screenshotDestination("/logs?kind=jobRun&id=demo-j1/demo-run-3").path,
+                       [.serverless("demo-j1"), .jobRun(job: "demo-j1", run: "demo-run-3"), .logs(.jobRun, "demo-j1/demo-run-3")])
         XCTAssertEqual(screenshotDestination("/jobrun?job=demo-j1&id=demo-run-0").path,
                        [.serverless("demo-j1"), .jobRun(job: "demo-j1", run: "demo-run-0")])
         XCTAssertEqual(screenshotDestination("/").tab, .instances)
@@ -129,10 +146,10 @@ final class LogicTests: XCTestCase {
                        #"sum(serverless_container_instances_total{resource_id="r"}) or vector(0)"#)
         XCTAssertEqual(formatMetric(2, name: "serverless_container_instances_total"), "2")
         XCTAssertTrue(isCounter("serverless_container_receive_bytes_total"))
-        XCTAssertEqual(metricStep(minutes: 15), 15)
-        XCTAssertEqual(metricStep(minutes: 1440), 864)
+        XCTAssertEqual(metricStep(seconds: 900), 15)
+        XCTAssertEqual(metricStep(seconds: 86400), 864)
         // Over 30 days the points are hours apart: the rate covers each gap.
-        XCTAssertEqual(metricQuery("http_requests_total", selector: #"{resource_id="r"}"#, step: metricStep(minutes: 43200)),
+        XCTAssertEqual(metricQuery("http_requests_total", selector: #"{resource_id="r"}"#, step: metricStep(seconds: 2_592_000)),
                        #"sum by (resource_instance) (rate(http_requests_total{resource_id="r"}[25920s]))"#)
     }
 
@@ -144,6 +161,13 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(metricTitle("serverless_container_cpu_usage_ratio"), "CPU usage")
         XCTAssertEqual(metricTitle("serverless_container_receive_bytes_total"), "Receive bytes")
         XCTAssertEqual(metricTitle("serverless_container_instances_total"), "Instances")
+        // Job runs: Scaleway's recording rules.
+        XCTAssertEqual(metricTitle("serverless_job_run:memory_usage_bytes"), "Memory usage")
+        XCTAssertEqual(metricTitle("serverless_job_run:cpu_usage_seconds_total:rate30s"), "CPU usage seconds")
+        XCTAssertEqual(formatMetric(0.25, name: "serverless_job_run:cpu_usage_seconds_total:rate30s"), "0.250/s")
+        XCTAssertFalse(isCounter("serverless_job_run:cpu_usage_seconds_total:rate30s"))
+        XCTAssertFalse(isChartable("serverless_job_run:state_failed"))
+        XCTAssertTrue(isChartable("serverless_job_run:memory_usage_bytes"))
         XCTAssertEqual(metricTitle("node_load1"), "Node load1")
         XCTAssertEqual(metricTitle("serverless_container_memory_usage_bytes"), "Memory usage")
         XCTAssertEqual(metricTitle("http_requests_total"), "HTTP requests")
@@ -183,6 +207,15 @@ final class DemoTests: XCTestCase {
         let logs = try await demo.logs(target: CockpitTarget(projectID: "tooling", region: .frPar, resourceID: failed.id),
                                        from: window.from, to: window.to, levels: [])
         XCTAssertTrue(logs.lines.contains { $0.level == .error })
+        XCTAssertEqual(failed.environment.map(\.name), ["BACKUP_BUCKET", "PGDATABASE", "PGHOST"])
+        XCTAssertEqual(failed.attempts, 1)
+        XCTAssertEqual(failed.command, "/usr/local/bin/backup.sh")
+        let runTarget = CockpitTarget(projectID: "tooling", region: .frPar, resourceID: failed.id)
+        let names = try await demo.metricNames(target: runTarget, from: window.from, to: window.to)
+        XCTAssertFalse(names.names.filter(isChartable).isEmpty)
+        let memory = try await demo.metric(names.names[1], target: runTarget, from: window.from, to: window.to)
+        XCTAssertEqual(memory.count, 1)
+        XCTAssertGreaterThan(memory[0].points.count, 3)
         let otherJob = try await demo.jobRuns(region: .frPar, jobID: "demo-f1")
         XCTAssertTrue(otherJob.isEmpty)
 
@@ -217,11 +250,12 @@ final class DemoTests: XCTestCase {
 
     func testServerlessAppsHaveMetricsAndInstancesDoNot() async throws {
         let demo = DemoClient(latency: .zero)
-        let app = try await demo.metricNames(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"), minutes: 60)
-        let instance = try await demo.metricNames(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-3"), minutes: 60)
+        let hourAgo = Date().addingTimeInterval(-3600)
+        let app = try await demo.metricNames(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"), from: hourAgo, to: Date())
+        let instance = try await demo.metricNames(target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-3"), from: hourAgo, to: Date())
         XCTAssertFalse(app.names.isEmpty)
         XCTAssertTrue(instance.names.isEmpty)
-        let points = try await demo.metric("cpu_usage_ratio", target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"), minutes: 60)
+        let points = try await demo.metric("cpu_usage_ratio", target: CockpitTarget(projectID: "webshop", region: .frPar, resourceID: "demo-c1"), from: hourAgo, to: Date())
         XCTAssertGreaterThan(points.first?.points.count ?? 0, 50)
     }
 

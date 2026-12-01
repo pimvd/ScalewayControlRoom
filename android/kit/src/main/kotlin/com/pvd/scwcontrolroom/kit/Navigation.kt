@@ -5,14 +5,20 @@ import java.net.URLDecoder
 
 enum class AppTab { INSTANCES, SERVERLESS, OTHER, COSTS, SETTINGS }
 
-/** Which kind of resource a logs or metrics screen is for. */
+/** Which kind of resource a logs or metrics screen is for. A job run's ID is "<job ID>/<run ID>" ([runID]). */
 enum class LogKind(val id: String) {
-    INSTANCE("instance"), SERVERLESS("serverless"), RESOURCE("resource");
+    INSTANCE("instance"), SERVERLESS("serverless"), RESOURCE("resource"), JOB_RUN("jobRun");
 
     companion object {
         fun of(id: String): LogKind? = entries.firstOrNull { it.id == id }
     }
 }
+
+/** The logs and metrics ID of a job run. */
+fun runID(job: String, run: String) = "$job/$run"
+
+/** The job and run of a job run's logs and metrics ID. */
+fun jobAndRun(id: String): Pair<String, String> = id.split("/", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
 
 /** Screens pushed onto a tab's back stack. */
 sealed interface Destination {
@@ -64,6 +70,9 @@ fun screenshotDestination(route: String): Pair<AppTab, List<Destination>> {
                 LogKind.INSTANCE -> AppTab.INSTANCES to listOf(Destination.Instance(id)) + screen
                 LogKind.SERVERLESS -> AppTab.SERVERLESS to listOf(Destination.Serverless(id)) + screen
                 LogKind.RESOURCE -> AppTab.OTHER to listOf(Destination.Resource(id)) + screen
+                LogKind.JOB_RUN -> jobAndRun(id).let { (job, run) ->
+                    AppTab.SERVERLESS to listOf(Destination.Serverless(job), Destination.JobRun(job, run)) + screen
+                }
             }
         }
         else -> AppTab.INSTANCES to emptyList()

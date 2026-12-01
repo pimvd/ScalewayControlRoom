@@ -121,7 +121,7 @@ same split as iOS:
   dashboard, a chart per metric with a line per `resource_instance`
   (`metricQuery`: rate for counters, over at least one step between points,
   average otherwise; Swift Charts); tapping one opens it large. Logs and
-  metrics cover 15 minutes to 30 days; what a long period shows depends on
+  metrics share `Period`: a preset from 15 minutes to 30 days, or custom dates; what a long period shows depends on
   how long Cockpit keeps the data. Cockpit gives no metric types, so names decide, with
   Scaleway's exceptions in `Logic.swift`: `instances_total` is no counter, the
   serverless CPU "ratio" is a percentage, `_info`/`_status` are not charted.
@@ -138,10 +138,15 @@ same split as iOS:
   `resource_id` is the run), so `CockpitTarget.label` says which to query. A
   key that may not see serverless (401/403) is left out quietly.
 - Runs: a job's screen lists its latest 20 runs (`job-runs`) and has Run now
-  (`job-definitions/{id}/start`, confirmed first); a run's screen shows how it
-  went, its logs (labelled with the run's ID, over the run's own window) and
-  Stop while it is going. Both keep checking every 5 s while a run is not
-  finished. Scaleway keeps no history of function calls, so a function's
+  (`job-definitions/{id}/start`, confirmed first); a run's screen shows what
+  the console's run information does (state, times, exit code, mVCPU, memory,
+  attempts, command, environment variables), Stop while it is going, and
+  Logs and Metrics: `LogKind.jobRun` with the ID "<job>/<run>", as Cockpit
+  labels a run's logs and metrics with the run's ID (`resource_id`; metric
+  names are recording rules like `serverless_job_run:memory_usage_bytes`,
+  titled by their middle part, `:state_*` not charted). Those screens start
+  on the run's own window (`AppModel.startPeriod`, from the runs the screens
+  loaded). Both keep checking every 5 s while a run is not finished. Scaleway keeps no history of function calls, so a function's
   screen shows its crons and Run now sends a GET to its endpoint, without the
   API key, and shows the status and the start of the body. Starting a job
   needs `ServerlessJobsFullAccess`, which the setup commands do not grant.
