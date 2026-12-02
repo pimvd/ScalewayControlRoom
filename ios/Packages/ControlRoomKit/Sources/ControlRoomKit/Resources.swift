@@ -348,7 +348,7 @@ public struct Detail: Hashable, Sendable {
 /// product ("unknown service") and a product the key may not see are left
 /// out; other failures are named in the problem.
 public func listResources(_ client: ScalewayClient, products: [Product] = Products.all, limit: Int = 6) async
-    -> (resources: [Resource], problem: String?) {
+    -> (resources: [Resource], problem: Problem?) {
     let calls = products.flatMap { product in product.places.map { (product, $0) } }
     @Sendable func call(_ index: Int) async -> (Int, Result<[Resource], Error>) {
         let (product, place) = calls[index]
@@ -372,7 +372,7 @@ public func listResources(_ client: ScalewayClient, products: [Product] = Produc
     var failed: [String] = []
     var forbidden = 0
     var offered = calls.count
-    var firstError: String?
+    var firstError: Error?
     for ((product, place), result) in zip(calls, results) {
         switch result {
         case .success(let found): resources += found
@@ -380,16 +380,16 @@ public func listResources(_ client: ScalewayClient, products: [Product] = Produc
             let apiError = error as? APIError
             if apiError?.isUnknownService == true { offered -= 1; continue }
             if apiError?.isForbidden == true { forbidden += 1; continue }
-            firstError = firstError ?? error.localizedDescription
+            firstError = firstError ?? error
             failed.append(place.map { "\(product.type) (\($0))" } ?? product.type)
         }
     }
     if forbidden > 0 && forbidden == offered {
-        return (resources, "This key may not list other resources. Add AllProductsReadOnly to its policy.")
+        return (resources, Problem(text: "This key may not list other resources. Add AllProductsReadOnly to its policy."))
     }
     guard let firstError else { return (resources, nil) }
     let names = failed.prefix(3).joined(separator: ", ") + (failed.count > 3 ? " and \(failed.count - 3) more" : "")
-    return (resources, "Could not load \(names): \(firstError)")
+    return (resources, Problem(firstError, text: "Could not load \(names): \(firstError.localizedDescription)"))
 }
 
 /// One line of the resource list, whatever the resource is.

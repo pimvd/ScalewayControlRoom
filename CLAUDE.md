@@ -98,6 +98,12 @@ same split as iOS:
 
 ## Behaviour worth knowing
 
+- Errors say what Scaleway says: `APIError.message` takes its JSON
+  `message` and the help of its `details`, else the first line of a plain
+  text body, else the status. A failed answer keeps its raw `APIResponse`
+  (method, URL, status, body; the key is a header, so not in it), carried by
+  `Problem` to the screens: double-tapping an error banner shows it, with a
+  Copy button; an action's alert has a "Scaleway's answer" button.
 - Several keys may see the same resource; it is listed once, and actions try
   each key that sees it until one is allowed (401/403 moves on to the next).
 - Costs are fetched once per organization ID, so two keys for one
@@ -108,7 +114,10 @@ same split as iOS:
   FileProvider on Android. The demo builds a one-page PDF (`Demo.invoicePDF`).
 - Logs: the app lists the project's Cockpit log data sources in the region and
   queries each one's Loki with `{resource_id="<id>"}`, authenticated with the
-  IAM secret key (`X-Auth-Token`). Scaleway labels serverless logs that way;
+  IAM secret key (`X-Auth-Token`). A data source that fails (Cockpit answers
+  502 now and then; a custom source may be broken) is left out while another
+  answers (`eachSource`), and `send` retries reads that get 502, 503 or 504,
+  as it does any 429; actions are never repeated. Scaleway labels serverless logs that way;
   the instance guide's Alloy config adds the same label. The period is a
   preset or custom dates. Lines can be filtered by level (error, warning,
   info, debug, other): `logLevel` reads it from the stream's `level`,

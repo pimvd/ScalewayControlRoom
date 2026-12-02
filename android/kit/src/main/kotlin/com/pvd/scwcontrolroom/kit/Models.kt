@@ -329,7 +329,52 @@ data class ApiKey(
     }
 }
 
-class ApiException(val status: Int, override val message: String) : Exception(message) {
+/**
+ * What Scaleway answered to a request that failed, as it came: shown on
+ * request (double-tap an error). The key, sent in a header, is not in it.
+ */
+data class ApiResponse(val method: String, val url: String, val status: Int, val body: String) {
+    /** The body indented when it is JSON, else as it came. */
+    val readableBody: String
+        get() = runCatching {
+            val json = kotlinx.serialization.json.Json { prettyPrint = true }
+            json.encodeToString(kotlinx.serialization.json.JsonElement.serializer(), json.parseToJsonElement(body))
+        }.getOrDefault(body)
+}
+
+/** An error as a screen shows it: a line to read and, when Scaleway answered, its raw answer. */
+data class Problem(val text: String, val response: ApiResponse? = null) {
+    companion object {
+        fun of(error: Throwable, text: String? = null) =
+            Problem(text ?: error.message ?: error.toString(), (error as? ApiException)?.response)
+    }
+}
+
+class ApiException(val status: Int, override val message: String, val response: ApiResponse? = null) : Exception(message) {
+    companion object {
+        /**
+         * What to say about a failed answer: Scaleway's message and the help of
+         * its details when it sent JSON, else the start of a plain text body,
+         * else the status.
+         */
+        fun message(status: Int, body: String): String {
+            val json = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(body) }.getOrNull().obj
+            if (json != null) {
+                val parts = listOfNotNull(json.str("message") ?: json.str("error")).toMutableList()
+                for (detail in json.objects("details")) {
+                    val help = detail.str("help_message")
+                    val argument = detail.str("argument_name")
+                    val reason = detail.str("reason")
+                    if (help != null) parts += help else if (argument != null && reason != null) parts += "$argument: $reason"
+                }
+                if (parts.isNotEmpty()) return parts.joinToString(" ")
+            }
+            val text = body.take(300).trim()
+            if (text.isNotEmpty() && !text.startsWith("<")) return "HTTP $status: ${text.lines().first()}"
+            return if (status >= 500) "Scaleway did not answer (HTTP $status). Try again in a moment." else "HTTP $status"
+        }
+    }
+
     /** The key may not do this: try another key, or leave the feature out. */
     val isForbidden: Boolean get() = status == 401 || status == 403
 

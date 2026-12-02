@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.LogKind
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.LogLevel
 import com.pvd.scwcontrolroom.kit.LogLine
 import com.pvd.scwcontrolroom.kit.LogResult
@@ -60,7 +61,7 @@ fun LogsScreen(kind: LogKind, id: String) {
     /** Empty: every line. */
     var levels by remember { mutableStateOf(emptySet<LogLevel>()) }
     var result by remember { mutableStateOf<LogResult?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     var loading by remember { mutableStateOf(false) }
     val lines = result?.lines.orEmpty().filter { levels.isEmpty() || it.level in levels }
 
@@ -72,7 +73,7 @@ fun LogsScreen(kind: LogKind, id: String) {
         try {
             result = model.withKeys(resource.keyIDs) { it.logs(target, start, end, levels) }
         } catch (error: Exception) {
-            failure = cockpitFailure(error)
+            failure = Problem.of(error, cockpitFailure(error))
         } finally {
             loading = false
         }

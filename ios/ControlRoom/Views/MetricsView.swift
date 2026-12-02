@@ -13,7 +13,7 @@ struct MetricsView: View {
     /// Set when the screen appears: a job run's own window, else the last hour.
     @State private var period: Period?
     @State private var result: MetricNames?
-    @State private var failure: String?
+    @State private var failure: Problem?
     /// Bumped by pull to refresh, so every chart reloads.
     @State private var reloads = 0
 
@@ -28,7 +28,7 @@ struct MetricsView: View {
             } else {
                 List {
                     PeriodPicker(period: Binding(get: { period ?? Period() }, set: { period = $0 }))
-                    if let failure { ProblemBanner(text: failure) }
+                    if let failure { ProblemBanner(failure) }
                     if result == nil && failure == nil { ProgressView() }
                     if let period {
                         ForEach((result?.names ?? []).filter(isChartable), id: \.self) { name in
@@ -68,7 +68,7 @@ struct MetricsView: View {
         do {
             result = try await model.withKeys(resource.keyIDs) { try await $0.metricNames(target: target, from: from, to: to) }
         } catch {
-            failure = cockpitFailure(error)
+            failure = Problem(error, text: cockpitFailure(error))
         }
     }
 }
@@ -96,7 +96,7 @@ private struct MetricCard: View {
     var period: Period
     var reloads: Int
     @State private var series: [MetricSeries]?
-    @State private var failure: String?
+    @State private var failure: Problem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -108,7 +108,7 @@ private struct MetricCard: View {
                 }
             }
             if let failure {
-                Text(failure).font(.footnote).foregroundStyle(.secondary)
+                Text(failure.text).font(.footnote).foregroundStyle(.secondary)
             } else if let series {
                 if series.isEmpty {
                     Text("No data in this period.").font(.footnote).foregroundStyle(.secondary)
@@ -125,7 +125,7 @@ private struct MetricCard: View {
             do {
                 series = try await loadSeries(model, kind: kind, id: id, name: name, period: period)
             } catch {
-                failure = cockpitFailure(error)
+                failure = Problem(error, text: cockpitFailure(error))
             }
         }
     }
@@ -176,12 +176,12 @@ struct MetricChartView: View {
     var name: String
     @State private var period: Period?
     @State private var series: [MetricSeries]?
-    @State private var failure: String?
+    @State private var failure: Problem?
 
     var body: some View {
         List {
             PeriodPicker(period: Binding(get: { period ?? Period() }, set: { period = $0 }))
-            if let failure { ProblemBanner(text: failure) }
+            if let failure { ProblemBanner(failure) }
             if let series {
                 if let last = latest(series) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -215,7 +215,7 @@ struct MetricChartView: View {
         do {
             series = try await loadSeries(model, kind: kind, id: id, name: name, period: period)
         } catch {
-            failure = cockpitFailure(error)
+            failure = Problem(error, text: cockpitFailure(error))
         }
     }
 }

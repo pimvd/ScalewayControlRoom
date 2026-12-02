@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.Destination
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.EndpointResponse
 import com.pvd.scwcontrolroom.kit.FunctionCron
 import com.pvd.scwcontrolroom.kit.JobRun
@@ -57,7 +58,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
     val scope = rememberCoroutineScope()
     val job = listed.item
     var runs by remember { mutableStateOf<List<JobRun>?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     var confirming by remember { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
     var reloads by remember { mutableIntStateOf(0) }
@@ -70,7 +71,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
                 runs = loaded
                 failure = null
             } catch (error: Exception) {
-                failure = error.message ?: error.toString()
+                failure = Problem.of(error)
             }
             if (runs?.any { it.isActive } != true) break
             delay(5000)
@@ -107,7 +108,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
                             model.withKeys(listed.keyIDs) { it.startJob(job.region, job.id) }
                             reloads += 1
                         } catch (error: Exception) {
-                            failure = error.message ?: error.toString()
+                            failure = Problem.of(error)
                         } finally {
                             starting = false
                         }
@@ -156,7 +157,7 @@ fun JobRunScreen(jobID: String, runID: String) {
     val scope = rememberCoroutineScope()
     val listed = model.serverless.firstOrNull { it.id == jobID }
     var run by remember { mutableStateOf<JobRun?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     var confirmingStop by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
     if (listed == null) {
@@ -172,7 +173,7 @@ fun JobRunScreen(jobID: String, runID: String) {
             run = loaded
             failure = null
         } catch (error: Exception) {
-            failure = error.message ?: error.toString()
+            failure = Problem.of(error)
         }
     }
 
@@ -229,7 +230,7 @@ fun JobRunScreen(jobID: String, runID: String) {
                             model.withKeys(listed.keyIDs) { it.stopJobRun(job.region, runID) }
                             load()
                         } catch (error: Exception) {
-                            failure = error.message ?: error.toString()
+                            failure = Problem.of(error)
                         } finally {
                             stopping = false
                         }
@@ -252,7 +253,7 @@ fun FunctionRun(listed: Listed<ServerlessApp>) {
     val function = listed.item
     var crons by remember { mutableStateOf<List<FunctionCron>>(emptyList()) }
     var response by remember { mutableStateOf<EndpointResponse?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     var confirming by remember { mutableStateOf(false) }
     var calling by remember { mutableStateOf(false) }
 
@@ -293,7 +294,7 @@ fun FunctionRun(listed: Listed<ServerlessApp>) {
                             response = model.withKeys(listed.keyIDs) { it.call(function.endpoint) }
                             failure = null
                         } catch (error: Exception) {
-                            failure = error.message ?: error.toString()
+                            failure = Problem.of(error)
                         } finally {
                             calling = false
                         }

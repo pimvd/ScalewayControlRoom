@@ -341,7 +341,7 @@ suspend fun listResources(
     client: ScalewayClient,
     products: List<Product> = Products.all,
     limit: Int = 6,
-): Pair<List<Resource>, String?> {
+): Pair<List<Resource>, Problem?> {
     val calls = products.flatMap { product -> product.places.map { product to it } }
     val window = Semaphore(maxOf(1, limit))
     val results = coroutineScope {
@@ -353,7 +353,7 @@ suspend fun listResources(
     val failed = mutableListOf<String>()
     var forbidden = 0
     var offered = calls.size
-    var firstError: String? = null
+    var firstError: Throwable? = null
     for ((call, result) in calls.zip(results)) {
         val (product, place) = call
         val error = result.exceptionOrNull()
@@ -366,17 +366,17 @@ suspend fun listResources(
             apiError?.isUnknownService == true -> offered -= 1
             apiError?.isForbidden == true -> forbidden += 1
             else -> {
-                firstError = firstError ?: (error.message ?: error.toString())
+                firstError = firstError ?: error
                 failed += place?.let { "${product.type} ($it)" } ?: product.type
             }
         }
     }
     if (forbidden > 0 && forbidden == offered) {
-        return resources to "This key may not list other resources. Add AllProductsReadOnly to its policy."
+        return resources to Problem("This key may not list other resources. Add AllProductsReadOnly to its policy.")
     }
-    if (firstError == null) return resources to null
+    val error = firstError ?: return resources to null
     val names = failed.take(3).joinToString(", ") + if (failed.size > 3) " and ${failed.size - 3} more" else ""
-    return resources to "Could not load $names: $firstError"
+    return resources to Problem.of(error, "Could not load $names: ${error.message ?: error}")
 }
 
 /** One line of the resource list, whatever the resource is. */

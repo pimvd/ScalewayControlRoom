@@ -11,15 +11,15 @@ struct CostsView: View {
     @State private var showPro = false
     @State private var openingInvoice: String?
     @State private var invoicePreview: URL?
-    @State private var invoiceProblem: String?
+    @State private var invoiceProblem: Problem?
 
     struct CostResult: Identifiable {
         var key: APIKey
         var costs: MonthlyCosts?
-        var error: String?
+        var error: Problem?
         /// Loaded with Pro only.
         var invoices: [Invoice] = []
-        var invoicesError: String?
+        var invoicesError: Problem?
         var id: String { key.organizationID }
     }
 
@@ -30,7 +30,7 @@ struct CostsView: View {
             if model.keys.isEmpty {
                 Text("Add an API key to see your costs.").foregroundStyle(.secondary)
             }
-            if let invoiceProblem { ProblemBanner(text: invoiceProblem) }
+            if let invoiceProblem { ProblemBanner(invoiceProblem) }
             if isPro {
                 Picker("Month", selection: $period) {
                     ForEach(recentPeriods(now: Date(), count: 6), id: \.self) { Text(formatPeriod($0)).tag($0) }
@@ -61,7 +61,7 @@ struct CostsView: View {
                 }
             }
             ForEach(results) { result in
-                if let error = result.error { ProblemBanner(text: "\(result.key.label): \(error)") }
+                if let error = result.error { ProblemBanner(text: "\(result.key.label): \(error.text)", response: error.response) }
                 if let costs = result.costs, isPro {
                     breakdown(costs, title: results.count > 1 ? result.key.label : nil)
                 }
@@ -93,7 +93,7 @@ struct CostsView: View {
     private func invoices(_ result: CostResult, title: String?) -> some View {
         if !result.invoices.isEmpty || result.invoicesError != nil {
             Section(title.map { "\($0) · Invoices" } ?? "Invoices") {
-                if let error = result.invoicesError { ProblemBanner(text: error) }
+                if let error = result.invoicesError { ProblemBanner(error) }
                 ForEach(result.invoices) { invoice in
                     Button { open(invoice, from: result.key) } label: {
                         HStack {
@@ -138,7 +138,7 @@ struct CostsView: View {
                 try file.data.write(to: url)
                 invoicePreview = url
             } catch {
-                invoiceProblem = "Could not open the invoice: \(error.localizedDescription)"
+                invoiceProblem = Problem(error, text: "Could not open the invoice: \(error.localizedDescription)")
             }
         }
     }
@@ -170,13 +170,13 @@ struct CostsView: View {
                     let api = client(for: key)
                     var result: CostResult
                     do { result = CostResult(key: key, costs: try await api.costs(period: period)) }
-                    catch { result = CostResult(key: key, error: error.localizedDescription) }
+                    catch { result = CostResult(key: key, error: Problem(error)) }
                     if withInvoices {
                         do { result.invoices = try await api.invoices() }
                         catch let error as APIError where error.isForbidden {
-                            result.invoicesError = "This key may not read invoices. Add BillingReadOnly to its policy."
+                            result.invoicesError = Problem(error, text: "This key may not read invoices. Add BillingReadOnly to its policy.")
                         } catch {
-                            result.invoicesError = error.localizedDescription
+                            result.invoicesError = Problem(error)
                         }
                     }
                     return result

@@ -368,6 +368,73 @@ class ScalewayApiTest {
         assertEquals(listOf("Registry image", "CPU limit"), app.details.filter { it.key }.map { it.label })
     }
 
+    @Test fun aFailingCockpitSourceIsLeftOutAndAFailedGatewayRetried() = runTest {
+        // Two data sources: "bad" always fails, "good" fails once with 502.
+        var goodCalls = 0
+        val transport = HttpTransport { request ->
+            val uri = java.net.URI(request.url)
+            when {
+                request.path.endsWith("/data-sources") ->
+                    HttpResponse(200, """{"data_sources": [{"url": "https://bad.cockpit"}, {"url": "https://good.cockpit"}]}""")
+                uri.host == "bad.cockpit" -> HttpResponse(500, "<html>oops</html>")
+                ++goodCalls == 1 -> HttpResponse(502, "<html>bad gateway</html>")
+                else -> HttpResponse(200, """{"status": "success", "data": ["requests_total"]}""")
+            }
+        }
+        val names = ScalewayApi(key, transport).metricNames(CockpitTarget("p", Region.FR_PAR, "r1"), Instant.now().minusSeconds(3600), Instant.now())
+        assertEquals(listOf("requests_total"), names.names)
+        assertEquals(2, goodCalls)
+        // Actions are never repeated: they may have happened.
+        assertTrue(ScalewayApi.retried(502, "GET"))
+        assertFalse(ScalewayApi.retried(502, "POST"))
+        assertTrue(ScalewayApi.retried(429, "POST"))
+    }
+
+    @Test fun aFailedAnswerKeepsScalewaysMessageAndRawResponse() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/instance/v1/zones/fr-par-1/servers/s1/action"] = 400 to """
+            {"message": "Validation Error", "type": "invalid_arguments",
+             "details": [{"argument_name": "action", "reason": "constraint", "help_message": "action must be one of poweron, poweroff"}]}
+            """
+        try {
+            ScalewayApi(key, transport).act(Zone.FR_PAR_1, "s1", ServerAction.POWERON)
+            fail("expected an error")
+        } catch (error: ApiException) {
+            assertEquals("Validation Error action must be one of poweron, poweroff", error.message)
+            val response = error.response!!
+            assertEquals("POST", response.method)
+            assertEquals("https://api.scaleway.com/instance/v1/zones/fr-par-1/servers/s1/action", response.url)
+            assertEquals(400, response.status)
+            assertTrue("invalid_arguments" in response.body)
+            assertFalse("secret" in response.body)
+            assertTrue("\n" in response.readableBody)
+            assertEquals(response, Problem.of(error).response)
+        }
+    }
+
+    @Test fun failedAnswersAreSaidAsScalewaySaysThem() {
+        assertEquals("insufficient permissions", ApiException.message(403, """{"message": "insufficient permissions"}"""))
+        assertEquals("Validation Error page_size: constraint",
+                     ApiException.message(400, """{"message": "Validation Error", "details": [{"argument_name": "page_size", "reason": "constraint"}]}"""))
+        assertEquals("HTTP 502: upstream connect error or disconnect/reset before headers",
+                     ApiException.message(502, "upstream connect error or disconnect/reset before headers\nreset reason: overflow"))
+        assertEquals("Scaleway did not answer (HTTP 502). Try again in a moment.",
+                     ApiException.message(502, "<html><body>Bad Gateway</body></html>"))
+        assertEquals("HTTP 404", ApiException.message(404, ""))
+    }
+
+    @Test fun allCockpitSourcesFailingIsSaidPlainly() = runTest {
+        val transport = FakeTransport()
+        transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = 200 to """{"data_sources": [{"url": "https://a.cockpit"}]}"""
+        transport.responses["/loki/api/v1/query_range"] = 500 to "<html>oops</html>"
+        try {
+            ScalewayApi(key, transport).logs(CockpitTarget("p", Region.FR_PAR, "r1"), Instant.now().minusSeconds(3600), Instant.now(), emptySet())
+            fail("expected an error")
+        } catch (error: ApiException) {
+            assertEquals("Scaleway did not answer (HTTP 500). Try again in a moment.", error.message)
+        }
+    }
+
     @Test fun jobLogsAreFoundByJobDefinition() = runTest {
         val transport = FakeTransport()
         transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = 200 to

@@ -38,7 +38,7 @@ fun ServerlessScreen() {
             item { Segmented(ServerlessApp.Kind.entries, kind, { it.plural }) { kind = it } }
             item { IncidentBanners() }
             items(model.problems.filter { it.area == KeyProblem.Area.SERVERLESS }) {
-                ProblemBanner("${model.label(it.keyID)}: ${it.message}")
+                ProblemBanner("${model.label(it.keyID)}: ${it.message}", it.response)
             }
             items(apps, key = { it.id }) { listed ->
                 LinkRow(listed.item.name, details(listed)) { navigator.push(Destination.Serverless(listed.id)) }

@@ -9,7 +9,8 @@ struct InstanceDetailView: View {
     var id: String
     @State private var pending: ServerAction?
     @State private var confirming: ServerAction?
-    @State private var failure: String?
+    @State private var failure: Problem?
+    @State private var answer: APIResponse?
     @AppStorage("authBeforeActions") private var authBeforeActions = false
 
     var body: some View {
@@ -76,11 +77,16 @@ struct InstanceDetailView: View {
                  ? "Compute billing stops. Volumes and flexible IPs stay, and are still billed."
                  : "It will be unreachable for a moment.")
         }
-        .alert("Scaleway refused", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert("Scaleway refused", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }),
+               presenting: failure) { failure in
+            if let response = failure.response {
+                Button("Scaleway's answer") { answer = response }
+            }
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(failure ?? "")
+        } message: { failure in
+            Text(failure.text)
         }
+        .sheet(item: $answer) { ResponseView(response: $0) }
     }
 
     private func actionButton(_ title: String, _ action: ServerAction, _ listed: Listed<Server>,
@@ -104,7 +110,7 @@ struct InstanceDetailView: View {
                 try await model.act(listed, action)
                 noteSuccess(listed)
             } catch {
-                failure = error.localizedDescription
+                failure = Problem(error)
             }
         }
     }
@@ -119,7 +125,7 @@ struct InstanceDetailView: View {
         } catch let error as LAError where [LAError.Code.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return false
         } catch {
-            failure = error.localizedDescription
+            failure = Problem(error)
             return false
         }
     }

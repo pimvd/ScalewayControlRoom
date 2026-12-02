@@ -76,10 +76,14 @@ class ScalewayApi(
         const val LOG_LIMIT = 200
         const val INVOICE_COUNT = 12
         const val RUN_COUNT = 20
+        /** How much of a failed answer is kept to show. */
+        const val RAW_LIMIT = 20000
         const val EVENT_COUNT = 50
         const val BACKUP_COUNT = 10
         /** How much of a function's answer the app shows. */
         const val BODY_LIMIT = 4000
+
+        fun retried(status: Int, method: String): Boolean = status == 429 || (method == "GET" && status in setOf(502, 503, 504))
 
         /** Loki's streams merged into one list, newest first. */
         fun logLines(responses: List<JsonElement>, limit: Int = LOG_LIMIT): List<LogLine> =
@@ -106,15 +110,18 @@ class ScalewayApi(
     private suspend fun send(url: String, method: String = "GET", body: String? = null): JsonElement {
         val request = HttpRequest(url, method, mapOf("X-Auth-Token" to key.secretKey, "Content-Type" to "application/json"), body)
         var response = transport.send(request)
-        // Too many requests at once: wait a little, then try again.
+        // Too many requests at once, or a gateway that failed (Cockpit's answer
+        // 502 now and then): wait a little, then try again. Only reads are
+        // repeated; an action might have happened.
         for (attempt in 1..3) {
-            if (response.status != 429) break
+            if (!retried(response.status, method)) break
             delay(attempt * 1000L)
             response = transport.send(request)
         }
         val json = runCatching { Json.parseToJsonElement(response.body) }.getOrNull()
         if (response.status !in 200..299) {
-            throw ApiException(response.status, json.obj?.str("message") ?: "HTTP ${response.status}")
+            throw ApiException(response.status, ApiException.message(response.status, response.body),
+                               ApiResponse(method, url, response.status, response.body.take(RAW_LIMIT)))
         }
         return json ?: throw ApiException(response.status, "Scaleway sent something that is not JSON.")
     }
@@ -406,7 +413,7 @@ class ScalewayApi(
 
     override suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult {
         val sources = dataSources(target, "logs")
-        val responses = sources.map { base ->
+        val responses = eachSource(sources) { base ->
             send(url("loki/api/v1/query_range", mapOf(
                 "query" to logQuery(target.selector, levels),
                 "start" to "${from.toEpochMilli()}000000",
@@ -422,24 +429,51 @@ class ScalewayApi(
 
     override suspend fun metricNames(target: CockpitTarget, from: Instant, to: Instant): MetricNames {
         val sources = dataSources(target, "metrics")
-        val names = sortedSetOf<String>()
-        for (base in sources) {
-            val response = send(url("prometheus/api/v1/label/__name__/values", mapOf(
+        val responses = eachSource(sources) { base ->
+            send(url("prometheus/api/v1/label/__name__/values", mapOf(
                 "match[]" to target.selector, "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
             ), base))
-            names += response.obj?.arr("data").orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
         }
-        return MetricNames(sources.size, names.toList())
+        val names = responses.flatMap { response -> response.obj?.arr("data").orEmpty().mapNotNull { (it as? JsonPrimitive)?.content } }
+        return MetricNames(sources.size, names.toSortedSet().toList())
+    }
+
+    /** Asks each Cockpit data source; one that fails (a custom source can) is left out while another answers. */
+    private suspend fun <T> eachSource(sources: List<String>, ask: suspend (String) -> T): List<T> {
+        val answers = mutableListOf<T>()
+        var firstError: Exception? = null
+        for (source in sources) {
+            try {
+                answers += ask(source)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (firstError == null) firstError = error
+            }
+        }
+        if (answers.isEmpty()) firstError?.let { throw it }
+        return answers
     }
 
     override suspend fun metric(name: String, target: CockpitTarget, from: Instant, to: Instant): List<MetricSeries> {
         val step = metricStep(to.epochSecond - from.epochSecond)
+        var firstError: Exception? = null
+        var answered = false
         for (base in dataSources(target, "metrics")) {
-            val response = send(url("prometheus/api/v1/query_range", mapOf(
-                "query" to metricQuery(name, target.selector, step.toInt()),
-                "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
-                "step" to step.toString(),
-            ), base))
+            val response = try {
+                send(url("prometheus/api/v1/query_range", mapOf(
+                    "query" to metricQuery(name, target.selector, step.toInt()),
+                    "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
+                    "step" to step.toString(),
+                ), base))
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                // Another source may have it.
+                if (firstError == null) firstError = error
+                continue
+            }
+            answered = true
             // The first source with data is the one that has the metric.
             val series = response.obj?.get("data").obj?.objects("result").orEmpty().mapNotNull { s ->
                 val points = s.arr("values").orEmpty().mapNotNull { sample ->
@@ -452,6 +486,7 @@ class ScalewayApi(
             }
             if (series.isNotEmpty()) return series.sortedBy { it.instance }
         }
+        if (!answered) firstError?.let { throw it }
         return emptyList()
     }
 }

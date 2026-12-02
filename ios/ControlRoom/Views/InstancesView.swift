@@ -24,7 +24,7 @@ struct InstancesView: View {
         return List {
             IncidentBanners()
             ForEach(model.problems.filter { $0.area == .instances }) { problem in
-                ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)")
+                ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)", response: problem.response)
             }
             Picker("Show", selection: $filter) {
                 ForEach(StateFilter.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }

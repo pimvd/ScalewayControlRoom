@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.pvd.scwcontrolroom.kit.ApiException
 import com.pvd.scwcontrolroom.kit.ApiKey
+import com.pvd.scwcontrolroom.kit.ApiResponse
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.CockpitTarget
 import com.pvd.scwcontrolroom.kit.Incident
 import com.pvd.scwcontrolroom.kit.JobRun
@@ -36,8 +38,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-data class KeyProblem(val keyID: String, val area: Area, val message: String) {
+/** A key's problem with one area, and Scaleway's raw answer when it is the reason. */
+data class KeyProblem(val keyID: String, val area: Area, val message: String, val response: ApiResponse? = null) {
     enum class Area { INSTANCES, SERVERLESS, OTHER }
+
+    constructor(keyID: String, area: Area, problem: Problem) : this(keyID, area, problem.text, problem.response)
 }
 
 /**
@@ -190,9 +195,9 @@ class AppModel(private val store: KeyStorage) {
     private data class Listing(
         val keyID: String,
         val servers: List<Server>,
-        val serversProblem: String?,
+        val serversProblem: Problem?,
         val apps: List<ServerlessApp>,
-        val appsProblem: String?,
+        val appsProblem: Problem?,
     )
 
     suspend fun refresh() {
@@ -263,7 +268,7 @@ class AppModel(private val store: KeyStorage) {
         quietForbidden: Boolean,
         forbiddenEverywhere: String? = null,
         list: suspend (P) -> List<T>,
-    ): Pair<List<T>, String?> {
+    ): Pair<List<T>, Problem?> {
         val results = coroutineScope { places.map { place -> async { attempt { list(place) } } }.awaitAll() }
         val items = mutableListOf<T>()
         val failed = mutableListOf<Pair<P, Throwable>>()
@@ -285,11 +290,11 @@ class AppModel(private val store: KeyStorage) {
             }
         }
         // Every place that offers the product said "may not".
-        if (forbiddenEverywhere != null && forbidden > 0 && forbidden == offered) return items to forbiddenEverywhere
+        if (forbiddenEverywhere != null && forbidden > 0 && forbidden == offered) return items to Problem(forbiddenEverywhere)
         val first = failed.firstOrNull() ?: return items to null
         val message = first.second.message ?: first.second.toString()
-        if (failed.size == places.size) return items to message
-        return items to "Could not load ${failed.joinToString(", ") { name(it.first) }}: $message"
+        if (failed.size == places.size) return items to Problem.of(first.second)
+        return items to Problem.of(first.second, "Could not load ${failed.joinToString(", ") { name(it.first) }}: $message")
     }
 
     /** Prices never change while the app runs: fetch each zone once. */

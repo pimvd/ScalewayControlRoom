@@ -177,14 +177,14 @@ class ResourcesTest {
         val (resources, problem) = listResources(ScalewayApi(key, fake), listOf(db, mail))
         assertEquals(listOf("orders"), resources.map { it.name })
         assertEquals("fr-par", resources.first().location)
-        assertEquals("Could not load Mail (fr-par): boom", problem)
+        assertEquals("Could not load Mail (fr-par): boom", problem?.text)
     }
 
     @Test fun aKeyThatMaySeeNothingIsTold() = runTest {
         val fake = FakeTransport()
         for (region in Region.entries) fake.responses["/db/${region.id}"] = 403 to """{"message": "denied"}"""
         val (_, problem) = listResources(ScalewayApi(key, fake), listOf(Product("Database", "db/{place}", "items", Product.Scope.REGIONAL)))
-        assertEquals("This key may not list other resources. Add AllProductsReadOnly to its policy.", problem)
+        assertEquals("This key may not list other resources. Add AllProductsReadOnly to its policy.", problem?.text)
     }
 
     @Test fun rowsAreGroupedAndSearched() {

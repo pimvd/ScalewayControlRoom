@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.ApiKey
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.MonthlyCosts
 import com.pvd.scwcontrolroom.kit.attempt
@@ -59,10 +60,10 @@ import java.util.Locale
 private data class CostResult(
     val key: ApiKey,
     val costs: MonthlyCosts?,
-    val error: String?,
+    val error: Problem?,
     /** Loaded with Pro only. */
     val invoices: List<Invoice> = emptyList(),
-    val invoicesError: String? = null,
+    val invoicesError: Problem? = null,
 )
 
 private val issuedFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK).withZone(ZoneId.systemDefault())
@@ -77,7 +78,7 @@ fun CostsScreen() {
     var picking by remember { mutableStateOf(false) }
     var showPro by remember { mutableStateOf(false) }
     var openingInvoice by remember { mutableStateOf<String?>(null) }
-    var invoiceProblem by remember { mutableStateOf<String?>(null) }
+    var invoiceProblem by remember { mutableStateOf<Problem?>(null) }
     val isPro = pro.isPro(model.keys)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -91,11 +92,10 @@ fun CostsScreen() {
                     val costs = attempt { api.costs(period) }
                     val invoices = if (isPro) attempt { api.invoices() } else Result.success(emptyList())
                     CostResult(
-                        key, costs.getOrNull(), costs.exceptionOrNull()?.let { it.message ?: it.toString() },
+                        key, costs.getOrNull(), costs.exceptionOrNull()?.let { Problem.of(it) },
                         invoices.getOrNull().orEmpty(),
                         invoices.exceptionOrNull()?.let {
-                            if ((it as? ApiException)?.isForbidden == true) "This key may not read invoices. Add BillingReadOnly to its policy."
-                            else it.message ?: it.toString()
+                            Problem.of(it, if ((it as? ApiException)?.isForbidden == true) "This key may not read invoices. Add BillingReadOnly to its policy." else null)
                         },
                     )
                 }
@@ -116,9 +116,9 @@ fun CostsScreen() {
                 context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf")
                                           .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
             } catch (error: ActivityNotFoundException) {
-                invoiceProblem = "No app on this phone opens PDF files."
+                invoiceProblem = Problem("No app on this phone opens PDF files.")
             } catch (error: Exception) {
-                invoiceProblem = "Could not open the invoice: ${error.message}"
+                invoiceProblem = Problem.of(error, "Could not open the invoice: ${error.message}")
             } finally {
                 openingInvoice = null
             }
@@ -167,7 +167,7 @@ fun CostsScreen() {
                 }
             }
             for (result in results) {
-                result.error?.let { item { ProblemBanner("${result.key.label}: $it") } }
+                result.error?.let { item { ProblemBanner("${result.key.label}: ${it.text}", it.response) } }
                 if (result.costs != null && isPro) breakdown(result.costs, if (results.size > 1) result.key.label else null)
                 if (isPro && (result.invoices.isNotEmpty() || result.invoicesError != null)) {
                     item { SectionHeader(if (results.size > 1) "${result.key.label} · Invoices" else "Invoices") }

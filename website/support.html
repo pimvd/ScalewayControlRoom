@@ -14,7 +14,7 @@
 <body>
   <h1>Scaleway ControlRoom — Support</h1>
 
-  <p>ControlRoom lists your Scaleway instances, starts and stops them, and shows what your organization costs this month. It talks only to Scaleway's API, with an API key you create.</p>
+  <p>ControlRoom lists your Scaleway instances, starts and stops them, and shows what your organization costs this month. It talks only to Scaleway, its API and its public status page, with an API key you create.</p>
 
   <h2>Setting up an API key</h2>
 
@@ -54,6 +54,8 @@ echo &quot;Organization ID: $ORG&quot;</code></pre>
   </ol>
 
   <p>Repeat for each organization. When two keys can see the same instance, the app shows it once and uses whichever key is allowed to start or stop it.</p>
+
+  <p>When the app shows an error from Scaleway, double-tap it to see Scaleway's answer as it came: the request, the status and the response, with a button to copy them for a support ticket. Your key is not part of it.</p>
 
   <h2>Logs and metrics</h2>
 

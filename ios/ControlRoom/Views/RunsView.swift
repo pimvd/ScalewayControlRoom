@@ -7,7 +7,7 @@ struct JobRunsSection: View {
     @Environment(AppModel.self) private var model
     var listed: Listed<ServerlessApp>
     @State private var runs: [JobRun]?
-    @State private var failure: String?
+    @State private var failure: Problem?
     @State private var confirming = false
     @State private var starting = false
     @State private var reloads = 0
@@ -31,7 +31,7 @@ struct JobRunsSection: View {
             Text("It runs the job's command once, and is billed as any run.")
         }
         Section("Runs") {
-            if let failure { ProblemBanner(text: failure) }
+            if let failure { ProblemBanner(failure) }
             if let summary = runs.flatMap(runSummary) { Text(summary).foregroundStyle(.secondary) }
             if let runs {
                 ForEach(runs) { run in
@@ -59,7 +59,7 @@ struct JobRunsSection: View {
             self.runs = runs
             failure = nil
         } catch {
-            failure = error.localizedDescription
+            failure = Problem(error)
         }
     }
 
@@ -72,7 +72,7 @@ struct JobRunsSection: View {
                 try await model.withKeys(listed.keyIDs) { try await $0.startJob(region: job.region, jobID: job.id) }
                 reloads += 1
             } catch {
-                failure = error.localizedDescription
+                failure = Problem(error)
             }
         }
     }
@@ -115,7 +115,7 @@ struct JobRunView: View {
     var jobID: String
     var runID: String
     @State private var run: JobRun?
-    @State private var failure: String?
+    @State private var failure: Problem?
     @State private var confirmingStop = false
     @State private var stopping = false
 
@@ -135,7 +135,7 @@ struct JobRunView: View {
 
     private func list(_ listed: Listed<ServerlessApp>) -> some View {
         List {
-            if let failure { ProblemBanner(text: failure) }
+            if let failure { ProblemBanner(failure) }
             if let run {
                 Section {
                     LabeledContent("State") {
@@ -214,7 +214,7 @@ struct JobRunView: View {
             self.run = run
             failure = nil
         } catch {
-            failure = error.localizedDescription
+            failure = Problem(error)
         }
     }
 
@@ -228,7 +228,7 @@ struct JobRunView: View {
                 try await model.withKeys(listed.keyIDs) { try await $0.stopJobRun(region: job.region, id: runID) }
                 await load(listed)
             } catch {
-                failure = error.localizedDescription
+                failure = Problem(error)
             }
         }
     }
@@ -241,7 +241,7 @@ struct FunctionRunSection: View {
     var listed: Listed<ServerlessApp>
     @State private var crons: [FunctionCron] = []
     @State private var response: EndpointResponse?
-    @State private var failure: String?
+    @State private var failure: Problem?
     @State private var confirming = false
     @State private var calling = false
 
@@ -266,7 +266,7 @@ struct FunctionRunSection: View {
                 }
                 .disabled(calling)
             }
-            if let failure { ProblemBanner(text: failure) }
+            if let failure { ProblemBanner(failure) }
             if let response {
                 LabeledContent("Answer", value: "HTTP \(response.status) in \(Int((response.seconds * 1000).rounded())) ms")
                 if !response.body.isEmpty {
@@ -299,7 +299,7 @@ struct FunctionRunSection: View {
                 response = try await model.withKeys(keyIDs) { try await $0.call(endpoint: endpoint) }
                 failure = nil
             } catch {
-                failure = error.localizedDescription
+                failure = Problem(error)
             }
         }
     }
