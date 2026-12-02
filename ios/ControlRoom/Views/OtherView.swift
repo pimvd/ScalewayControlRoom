@@ -48,7 +48,7 @@ struct OtherView: View {
         return List {
             IncidentBanners()
             ForEach(model.problems.filter { $0.area == .other }) { problem in
-                ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)")
+                ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)", response: problem.response)
             }
             ForEach(sections, id: \.title) { section in
                 Section(section.title) {

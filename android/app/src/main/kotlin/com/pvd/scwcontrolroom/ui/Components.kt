@@ -9,6 +9,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +82,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.ApiException
+import com.pvd.scwcontrolroom.kit.ApiResponse
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.Detail
 import com.pvd.scwcontrolroom.kit.Period
 import java.time.Instant
@@ -155,12 +165,53 @@ fun StateDot(state: ServerState) {
 
 /** A warning about one key, shown above a list. */
 @Composable
-fun ProblemBanner(text: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
+fun ProblemBanner(text: String, response: ApiResponse? = null) {
+    var showing by remember { mutableStateOf(false) }
+    // A double tap shows Scaleway's raw answer, when there is one.
+    val tap = if (response == null) Modifier else Modifier.pointerInput(response) { detectTapGestures(onDoubleTap = { showing = true }) }
+    Row(
+        Modifier.fillMaxWidth().then(tap).padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics { if (response != null) customActions = listOf(CustomAccessibilityAction("Show Scaleway's answer") { showing = true; true }) },
+        verticalAlignment = Alignment.Top,
+    ) {
         Icon(Icons.Filled.Warning, null, tint = Warning, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(text, style = MaterialTheme.typography.bodySmall, color = Warning)
     }
+    if (showing && response != null) ResponseDialog(response) { showing = false }
+}
+
+@Composable
+fun ProblemBanner(problem: Problem) = ProblemBanner(problem.text, problem.response)
+
+/** Scaleway's raw answer to a request that failed: the request, the status and the body, to read or copy. */
+@Composable
+fun ResponseDialog(response: ApiResponse, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Scaleway's answer") },
+        text = {
+            SelectionContainer {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("${response.method} ${response.url}", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("HTTP ${response.status}", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(12.dp))
+                    Text(response.body.ifEmpty { "Empty" }.let { if (response.body.isEmpty()) it else response.readableBody },
+                         fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = {
+            TextButton(onClick = {
+                val all = "${response.method} ${response.url}\nHTTP ${response.status}\n\n${response.body}"
+                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("Scaleway's answer", all))
+            }) { Text("Copy") }
+        },
+    )
 }
 
 /** A section's title above its rows. */

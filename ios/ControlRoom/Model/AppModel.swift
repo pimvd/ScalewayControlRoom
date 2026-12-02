@@ -6,7 +6,16 @@ struct KeyProblem: Identifiable, Hashable {
     var keyID: String
     var area: Area
     var message: String
+    /// Scaleway's raw answer, when it is the reason.
+    var response: APIResponse?
     var id: String { "\(keyID)-\(area)" }
+
+    init(keyID: String, area: Area, problem: Problem) {
+        self.keyID = keyID
+        self.area = area
+        message = problem.text
+        response = problem.response
+    }
 }
 
 /// The app's state: the keys, what they can see, and the actions on it.
@@ -108,7 +117,7 @@ final class AppModel {
         loadingResources = true
         defer { loadingResources = false }
         let current = keys
-        let results = await withTaskGroup(of: (keyID: String, resources: [Resource], problem: String?, names: [String: String]).self) { group in
+        let results = await withTaskGroup(of: (keyID: String, resources: [Resource], problem: Problem?, names: [String: String]).self) { group in
             for key in current {
                 group.addTask {
                     let api = client(for: key)
@@ -117,7 +126,7 @@ final class AppModel {
                     return (key.id, listed.resources, listed.problem, await names)
                 }
             }
-            var all: [String: (keyID: String, resources: [Resource], problem: String?, names: [String: String])] = [:]
+            var all: [String: (keyID: String, resources: [Resource], problem: Problem?, names: [String: String])] = [:]
             for await result in group { all[result.keyID] = result }
             return current.compactMap { all[$0.id] }
         }
@@ -125,7 +134,7 @@ final class AppModel {
         resourcesListedFor = current.map(\.id)
         projectNames = results.reduce(into: [:]) { names, result in names.merge(result.names) { first, _ in first } }
         problems = problems.filter { $0.area != .other }
-            + results.compactMap { result in result.problem.map { KeyProblem(keyID: result.keyID, area: .other, message: $0) } }
+            + results.compactMap { result in result.problem.map { KeyProblem(keyID: result.keyID, area: .other, problem: $0) } }
     }
 
     // MARK: Keys
@@ -154,9 +163,9 @@ final class AppModel {
     private struct Listing: Sendable {
         var keyID: String
         var servers: [Server]
-        var serversProblem: String?
+        var serversProblem: Problem?
         var apps: [ServerlessApp]
-        var appsProblem: String?
+        var appsProblem: Problem?
     }
 
     func refresh() async {
@@ -175,8 +184,8 @@ final class AppModel {
             .sorted { $0.item.name.localizedStandardCompare($1.item.name) == .orderedAscending }
         // The Other tab's problems come from its own loading; keep them.
         problems = listings.flatMap { listing in
-            [listing.serversProblem.map { KeyProblem(keyID: listing.keyID, area: .instances, message: $0) },
-             listing.appsProblem.map { KeyProblem(keyID: listing.keyID, area: .serverless, message: $0) }]
+            [listing.serversProblem.map { KeyProblem(keyID: listing.keyID, area: .instances, problem: $0) },
+             listing.appsProblem.map { KeyProblem(keyID: listing.keyID, area: .serverless, problem: $0) }]
                 .compactMap { $0 }
         } + problems.filter { $0.area == .other && current.map(\.id).contains($0.keyID) }
         loadPrices()
@@ -229,7 +238,7 @@ final class AppModel {
     private nonisolated static func listAll<Place: RawRepresentable & Sendable, Item: Sendable>(
         _ places: [Place], quietForbidden: Bool, forbiddenEverywhere: String? = nil,
         _ list: @escaping @Sendable (Place) async throws -> [Item]
-    ) async -> (items: [Item], problem: String?) where Place.RawValue == String {
+    ) async -> (items: [Item], problem: Problem?) where Place.RawValue == String {
         let results = await withTaskGroup(of: (Int, Result<[Item], Error>).self) { group in
             for (index, place) in places.enumerated() {
                 group.addTask {
@@ -263,11 +272,11 @@ final class AppModel {
             }
         }
         // Every place that offers the product said "may not".
-        if let forbiddenEverywhere, forbidden > 0, forbidden == offered { return (items, forbiddenEverywhere) }
+        if let forbiddenEverywhere, forbidden > 0, forbidden == offered { return (items, Problem(text: forbiddenEverywhere)) }
         guard let first = failed.first else { return (items, nil) }
         let message = first.error.localizedDescription
-        if failed.count == places.count { return (items, message) }
-        return (items, "Could not load \(failed.map(\.place.rawValue).joined(separator: ", ")): \(message)")
+        if failed.count == places.count { return (items, Problem(first.error)) }
+        return (items, Problem(first.error, text: "Could not load \(failed.map(\.place.rawValue).joined(separator: ", ")): \(message)"))
     }
 
     /// Prices never change while the app runs: fetch each zone once.

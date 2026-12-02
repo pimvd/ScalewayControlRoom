@@ -76,6 +76,8 @@ class ScalewayApi(
         const val LOG_LIMIT = 200
         const val INVOICE_COUNT = 12
         const val RUN_COUNT = 20
+        /** How much of a failed answer is kept to show. */
+        const val RAW_LIMIT = 20000
         const val EVENT_COUNT = 50
         const val BACKUP_COUNT = 10
         /** How much of a function's answer the app shows. */
@@ -118,9 +120,8 @@ class ScalewayApi(
         }
         val json = runCatching { Json.parseToJsonElement(response.body) }.getOrNull()
         if (response.status !in 200..299) {
-            throw ApiException(response.status, json.obj?.str("message")
-                ?: if (response.status >= 500) "Scaleway did not answer (HTTP ${response.status}). Try again in a moment."
-                else "HTTP ${response.status}")
+            throw ApiException(response.status, ApiException.message(response.status, response.body),
+                               ApiResponse(method, url, response.status, response.body.take(RAW_LIMIT)))
         }
         return json ?: throw ApiException(response.status, "Scaleway sent something that is not JSON.")
     }

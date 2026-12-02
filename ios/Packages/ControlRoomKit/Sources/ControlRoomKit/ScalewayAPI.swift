@@ -26,6 +26,8 @@ public struct ScalewayAPI: ScalewayClient {
     static let logLimit = 200
     static let invoiceCount = 12
     static let runCount = 20
+    /// How much of a failed answer is kept to show.
+    static let rawLimit = 20000
     static let eventCount = 50
     static let backupCount = 10
     /// How much of a function's answer the app shows.
@@ -67,9 +69,9 @@ public struct ScalewayAPI: ScalewayClient {
             (data, status) = try await transport.send(request)
         }
         guard (200..<300).contains(status) else {
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.message
-                ?? (status >= 500 ? "Scaleway did not answer (HTTP \(status)). Try again in a moment." : "HTTP \(status)")
-            throw APIError(status: status, message: message)
+            let response = APIResponse(method: method, url: url.absoluteString, status: status,
+                                       body: String(decoding: data.prefix(Self.rawLimit), as: UTF8.self))
+            throw APIError(status: status, message: APIError.message(status: status, body: data), response: response)
         }
         return data
     }
@@ -473,8 +475,6 @@ public struct ScalewayAPI: ScalewayClient {
 }
 
 // MARK: Wire formats
-
-struct ErrorBody: Decodable { var message: String? }
 
 /// Any JSON object, ignored.
 struct Ignored: Decodable {}

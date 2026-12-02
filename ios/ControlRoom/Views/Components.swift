@@ -25,11 +25,61 @@ struct StateDot: View {
 /// A warning about one key, shown above a list.
 struct ProblemBanner: View {
     var text: String
+    /// Scaleway's raw answer, shown on a double tap.
+    var response: APIResponse?
+    @State private var showing = false
+
+    init(text: String, response: APIResponse? = nil) {
+        self.text = text
+        self.response = response
+    }
+
+    init(_ problem: Problem) {
+        self.init(text: problem.text, response: problem.response)
+    }
 
     var body: some View {
         Label(text, systemImage: "exclamationmark.triangle")
             .font(.footnote)
             .foregroundStyle(.orange)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { showing = response != nil }
+            .accessibilityAction(named: "Show Scaleway's answer") { showing = response != nil }
+            .sheet(isPresented: $showing) {
+                if let response { ResponseView(response: response) }
+            }
+    }
+}
+
+/// Scaleway's raw answer to a request that failed: the request, the status
+/// and the body, to read or copy.
+struct ResponseView: View {
+    @Environment(\.dismiss) private var dismiss
+    var response: APIResponse
+
+    private var all: String { "\(response.method) \(response.url)\nHTTP \(response.status)\n\n\(response.body)" }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Request") {
+                    Text("\(response.method) \(response.url)").font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                }
+                Section("Status") { Text("HTTP \(response.status)") }
+                Section("Body") {
+                    Text(response.body.isEmpty ? "Empty" : response.readableBody)
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(response.body.isEmpty ? .secondary : .primary)
+                        .textSelection(.enabled)
+                }
+            }
+            .navigationTitle("Scaleway's answer")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button("Copy") { UIPasteboard.general.string = all } }
+            }
+        }
     }
 }
 

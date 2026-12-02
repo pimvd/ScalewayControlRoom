@@ -501,13 +501,77 @@ public struct APIKey: Identifiable, Hashable, Codable, Sendable {
                                     isDemo: true)
 }
 
+/// What Scaleway answered to a request that failed, as it came: shown on
+/// request (double-tap an error). The key, sent in a header, is not in it.
+public struct APIResponse: Hashable, Sendable, Identifiable {
+    public var id: Self { self }
+    public var method: String
+    public var url: String
+    public var status: Int
+    public var body: String
+
+    public init(method: String, url: String, status: Int, body: String) {
+        self.method = method
+        self.url = url
+        self.status = status
+        self.body = body
+    }
+
+    /// The body indented when it is JSON, else as it came.
+    public var readableBody: String {
+        guard let data = body.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data),
+              let pretty = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) else { return body }
+        return String(decoding: pretty, as: UTF8.self)
+    }
+}
+
+/// An error as a screen shows it: a line to read and, when Scaleway
+/// answered, its raw answer.
+public struct Problem: Hashable, Sendable {
+    public var text: String
+    public var response: APIResponse?
+
+    public init(text: String, response: APIResponse? = nil) {
+        self.text = text
+        self.response = response
+    }
+
+    public init(_ error: Error, text: String? = nil) {
+        self.init(text: text ?? error.localizedDescription, response: (error as? APIError)?.response)
+    }
+}
+
 public struct APIError: Error, LocalizedError, Sendable {
     public var status: Int
     public var message: String
+    public var response: APIResponse?
 
-    public init(status: Int, message: String) {
+    public init(status: Int, message: String, response: APIResponse? = nil) {
         self.status = status
         self.message = message
+        self.response = response
+    }
+
+    /// What to say about a failed answer: Scaleway's message and the help of
+    /// its details when it sent JSON, else the start of a plain text body,
+    /// else the status.
+    public static func message(status: Int, body: Data) -> String {
+        if let json = try? JSONDecoder().decode([String: JSONValue].self, from: body) {
+            var parts = [json["message"]?.string ?? json["error"]?.string].compactMap { $0 }
+            for detail in (json["details"]?.array ?? []).compactMap(\.object) {
+                if let help = detail["help_message"]?.string {
+                    parts.append(help)
+                } else if let argument = detail["argument_name"]?.string, let reason = detail["reason"]?.string {
+                    parts.append("\(argument): \(reason)")
+                }
+            }
+            if !parts.isEmpty { return parts.joined(separator: " ") }
+        }
+        let text = String(decoding: body.prefix(300), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if let line = text.split(separator: "\n").first, !text.hasPrefix("<") {
+            return "HTTP \(status): \(line)"
+        }
+        return status >= 500 ? "Scaleway did not answer (HTTP \(status)). Try again in a moment." : "HTTP \(status)"
     }
 
     /// The key may not do this: try another key, or leave the feature out.

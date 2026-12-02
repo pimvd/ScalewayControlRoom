@@ -11,7 +11,7 @@ struct LogsView: View {
     /// Empty: every line.
     @State private var levels: Set<LogLevel> = []
     @State private var result: LogResult?
-    @State private var failure: String?
+    @State private var failure: Problem?
     @State private var loading = false
 
     private var resource: AppModel.CockpitResource? { model.cockpitResource(kind, id) }
@@ -40,7 +40,7 @@ struct LogsView: View {
             PeriodPicker(period: Binding(get: { period ?? Period() }, set: { period = $0 }))
             levelFilter
 
-            if let failure { ProblemBanner(text: failure) }
+            if let failure { ProblemBanner(failure) }
             if loading && result == nil { ProgressView() }
 
             let showDay = period?.spansDays ?? false
@@ -95,7 +95,7 @@ struct LogsView: View {
                 try await $0.logs(target: target, from: from, to: to, levels: levels)
             }
         } catch {
-            failure = cockpitFailure(error)
+            failure = Problem(error, text: cockpitFailure(error))
         }
     }
 }

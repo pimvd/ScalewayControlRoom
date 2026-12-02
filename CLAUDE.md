@@ -98,6 +98,12 @@ same split as iOS:
 
 ## Behaviour worth knowing
 
+- Errors say what Scaleway says: `APIError.message` takes its JSON
+  `message` and the help of its `details`, else the first line of a plain
+  text body, else the status. A failed answer keeps its raw `APIResponse`
+  (method, URL, status, body; the key is a header, so not in it), carried by
+  `Problem` to the screens: double-tapping an error banner shows it, with a
+  Copy button; an action's alert has a "Scaleway's answer" button.
 - Several keys may see the same resource; it is listed once, and actions try
   each key that sees it until one is allowed (401/403 moves on to the next).
 - Costs are fetched once per organization ID, so two keys for one

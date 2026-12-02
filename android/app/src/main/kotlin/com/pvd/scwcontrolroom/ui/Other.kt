@@ -77,7 +77,7 @@ fun OtherScreen() {
             item { SearchField(query, "Search name, type, location or project") { query = it } }
             item { IncidentBanners() }
             items(model.problems.filter { it.area == KeyProblem.Area.OTHER }) {
-                ProblemBanner("${model.label(it.keyID)}: ${it.message}")
+                ProblemBanner("${model.label(it.keyID)}: ${it.message}", it.response)
             }
             sections.forEach { (title, sectionRows) ->
                 item(key = "section-$title") { SectionHeader(title) }

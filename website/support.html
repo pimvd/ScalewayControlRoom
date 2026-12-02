@@ -55,6 +55,8 @@ echo &quot;Organization ID: $ORG&quot;</code></pre>
 
   <p>Repeat for each organization. When two keys can see the same instance, the app shows it once and uses whichever key is allowed to start or stop it.</p>
 
+  <p>When the app shows an error from Scaleway, double-tap it to see Scaleway's answer as it came: the request, the status and the response, with a button to copy them for a support ticket. Your key is not part of it.</p>
+
   <h2>Logs and metrics</h2>
 
   <p><strong>Serverless containers and functions</strong> send their logs and metrics to Cockpit by themselves, <strong>jobs</strong> their logs. Open the app in the Serverless tab and tap <em>Logs</em> or <em>Metrics</em>. The app lists every metric Cockpit has for the app and charts the one you tap; counters are shown as a rate per second. Databases, Redis, OpenSearch, Kubernetes, Load Balancers, Public Gateways, Site-to-Site VPN, RabbitMQ, Secret Manager, Edge Services and dedicated inference deployments have logs too, in the Other tab. A job shows its recent runs, each with its details, logs and metrics, and can be started with <em>Run now</em>; a function shows its schedules, and <em>Run now</em> calls its endpoint and shows the answer. Logs cover a period you pick or dates of your own, and can be filtered by level (error, warning, info, debug), which the app reads from the line.</p>

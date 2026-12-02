@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.Destination
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.MetricNames
 import com.pvd.scwcontrolroom.kit.MetricPoint
@@ -49,7 +50,7 @@ fun MetricsScreen(kind: LogKind, id: String) {
     /** A job run's own window, else the last hour. */
     var period by remember { mutableStateOf(model.startPeriod(kind, id)) }
     var result by remember { mutableStateOf<MetricNames?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     // Bumped by pull to refresh, so every chart reloads.
     var reloads by remember { mutableIntStateOf(0) }
 
@@ -60,7 +61,7 @@ fun MetricsScreen(kind: LogKind, id: String) {
             val (from, to) = period.window()
             result = model.withKeys(resource.keyIDs) { it.metricNames(target, from, to) }
         } catch (error: Exception) {
-            failure = cockpitFailure(error)
+            failure = Problem.of(error, cockpitFailure(error))
         }
     }
 
@@ -114,13 +115,13 @@ private fun latest(series: List<MetricSeries>): MetricPoint? = series.mapNotNull
 private fun MetricCard(kind: LogKind, id: String, name: String, period: Period, reloads: Int, onClick: () -> Unit) {
     val model = LocalModel.current
     var series by remember { mutableStateOf<List<MetricSeries>?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     LaunchedEffect(period, reloads) {
         failure = null
         try {
             series = loadSeries(model, kind, id, name, period)
         } catch (error: Exception) {
-            failure = cockpitFailure(error)
+            failure = Problem.of(error, cockpitFailure(error))
         }
     }
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -133,7 +134,7 @@ private fun MetricCard(kind: LogKind, id: String, name: String, period: Period, 
         }
         val loaded = series
         when {
-            failure != null -> Footnote(failure!!, Modifier.padding(0.dp))
+            failure != null -> Footnote(failure!!.text, Modifier.padding(0.dp))
             loaded == null -> Loading(Modifier.height(120.dp))
             loaded.isEmpty() -> Footnote("No data in this period.")
             else -> MetricChart(loaded, name, Modifier.fillMaxWidth().height(120.dp).padding(top = 8.dp))
@@ -148,14 +149,14 @@ fun MetricChartScreen(kind: LogKind, id: String, name: String) {
     /** A job run's own window, else the last hour. */
     var period by remember { mutableStateOf(model.startPeriod(kind, id)) }
     var series by remember { mutableStateOf<List<MetricSeries>?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
 
     suspend fun load() {
         failure = null
         try {
             series = loadSeries(model, kind, id, name, period)
         } catch (error: Exception) {
-            failure = cockpitFailure(error)
+            failure = Problem.of(error, cockpitFailure(error))
         }
     }
 

@@ -22,7 +22,7 @@ struct ServerlessView: View {
                     .listRowInsets(EdgeInsets())
                     IncidentBanners()
                     ForEach(model.problems.filter { $0.area == .serverless }) { problem in
-                        ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)")
+                        ProblemBanner(text: "\(model.label(of: problem.keyID)): \(problem.message)", response: problem.response)
                     }
                     ForEach(apps) { listed in
                         NavigationLink(value: Destination.serverless(listed.id)) {

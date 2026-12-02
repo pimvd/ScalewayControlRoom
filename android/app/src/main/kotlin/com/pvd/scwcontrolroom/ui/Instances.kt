@@ -38,6 +38,7 @@ import com.google.android.play.core.review.ReviewManagerFactory
 import com.google.android.play.core.ktx.launchReview
 import com.google.android.play.core.ktx.requestReview
 import com.pvd.scwcontrolroom.kit.ApiKey
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.Listed
 import com.pvd.scwcontrolroom.kit.LogKind
@@ -75,7 +76,7 @@ private fun InstanceList() {
         item { SearchField(query, "Search name or tag") { query = it } }
         item { IncidentBanners() }
         items(model.problems.filter { it.area == com.pvd.scwcontrolroom.model.KeyProblem.Area.INSTANCES }) {
-            ProblemBanner("${model.label(it.keyID)}: ${it.message}")
+            ProblemBanner("${model.label(it.keyID)}: ${it.message}", it.response)
         }
         item { Segmented(StateFilter.entries, filter, { it.label }) { filter = it } }
         items(visible, key = { it.id }) { listed ->
@@ -142,7 +143,7 @@ fun InstanceDetailScreen(id: String) {
     val scope = rememberCoroutineScope()
     var pending by remember { mutableStateOf<ServerAction?>(null) }
     var confirming by remember { mutableStateOf<ServerAction?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
 
     fun run(action: ServerAction) {
         pending = action
@@ -159,7 +160,7 @@ fun InstanceDetailScreen(id: String) {
                     }
                 }
             } catch (error: Exception) {
-                failure = error.message ?: error.toString()
+                failure = Problem.of(error)
             } finally {
                 pending = null
             }
@@ -221,7 +222,7 @@ fun InstanceDetailScreen(id: String) {
                         when (val result = owner?.let { confirmOwner(it, title) } ?: Confirmation.Confirmed) {
                             Confirmation.Confirmed -> run(action)
                             Confirmation.Cancelled -> {}
-                            is Confirmation.Failed -> failure = result.message
+                            is Confirmation.Failed -> failure = Problem(result.message)
                         }
                     }
                 }) {
@@ -231,14 +232,19 @@ fun InstanceDetailScreen(id: String) {
             dismissButton = { TextButton(onClick = { confirming = null }) { Text("Cancel") } },
         )
     }
-    failure?.let { message ->
+    var answer by remember { mutableStateOf<com.pvd.scwcontrolroom.kit.ApiResponse?>(null) }
+    failure?.let { problem ->
         AlertDialog(
             onDismissRequest = { failure = null },
             title = { Text("Scaleway refused") },
-            text = { Text(message) },
+            text = { Text(problem.text) },
             confirmButton = { TextButton(onClick = { failure = null }) { Text("OK") } },
+            dismissButton = problem.response?.let { response ->
+                { TextButton(onClick = { failure = null; answer = response }) { Text("Scaleway's answer") } }
+            },
         )
     }
+    answer?.let { ResponseDialog(it) { answer = null } }
 }
 
 @Composable

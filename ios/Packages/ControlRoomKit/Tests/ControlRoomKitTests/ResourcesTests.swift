@@ -175,7 +175,7 @@ final class ResourcesTests: XCTestCase {
         let result = await listResources(ScalewayAPI(key: key, transport: fake), products: [db, mail])
         XCTAssertEqual(result.resources.map(\.name), ["orders"])
         XCTAssertEqual(result.resources.first?.location, "fr-par")
-        XCTAssertEqual(result.problem, "Could not load Mail (fr-par): boom")
+        XCTAssertEqual(result.problem?.text, "Could not load Mail (fr-par): boom")
     }
 
     func testAKeyThatMaySeeNothingIsTold() async {
@@ -183,7 +183,7 @@ final class ResourcesTests: XCTestCase {
         for region in Region.allCases { fake.responses["/db/\(region.rawValue)"] = (403, #"{"message": "denied"}"#) }
         let result = await listResources(ScalewayAPI(key: key, transport: fake),
                                          products: [Product("Database", "db/{place}", "items", .regional)])
-        XCTAssertEqual(result.problem, "This key may not list other resources. Add AllProductsReadOnly to its policy.")
+        XCTAssertEqual(result.problem?.text, "This key may not list other resources. Add AllProductsReadOnly to its policy.")
     }
 
     func testRowsAreGroupedAndSearched() {

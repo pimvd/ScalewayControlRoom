@@ -9,7 +9,7 @@ struct ActivityView: View {
     var kind: LogKind
     var id: String
     @State private var events: [AuditEvent]?
-    @State private var failure: String?
+    @State private var failure: Problem?
 
     var body: some View {
         Group {
@@ -19,7 +19,7 @@ struct ActivityView: View {
                 ContentUnavailableView("This resource is no longer listed.", systemImage: "clock.arrow.circlepath")
             } else {
                 List {
-                    if let failure { ProblemBanner(text: failure) }
+                    if let failure { ProblemBanner(failure) }
                     if let events {
                         ForEach(events, id: \.self) { event in
                             VStack(alignment: .leading, spacing: 2) {
@@ -55,9 +55,9 @@ struct ActivityView: View {
             events = try await model.withKeys(keyIDs) { try await $0.events(region: region, resourceID: resourceID) }
             failure = nil
         } catch let error as APIError where error.isForbidden {
-            failure = "This key may not read Audit Trail. Give its application the AuditTrailReadOnly permission set, at organization level."
+            failure = Problem(error, text: "This key may not read Audit Trail. Give its application the AuditTrailReadOnly permission set, at organization level.")
         } catch {
-            failure = error.localizedDescription
+            failure = Problem(error)
         }
     }
 }
@@ -69,11 +69,11 @@ struct DatabaseBackupsSection: View {
     var instanceID: String
     var keyIDs: [String]
     @State private var backups: [DatabaseBackup]?
-    @State private var failure: String?
+    @State private var failure: Problem?
 
     var body: some View {
         Section("Backups") {
-            if let failure { ProblemBanner(text: failure) }
+            if let failure { ProblemBanner(failure) }
             if let backups {
                 ForEach(backups, id: \.self) { backup in
                     VStack(alignment: .leading, spacing: 2) {
@@ -91,7 +91,7 @@ struct DatabaseBackupsSection: View {
             do {
                 backups = try await model.withKeys(keyIDs) { try await $0.databaseBackups(region: region, instanceID: instanceID) }
             } catch {
-                failure = error.localizedDescription
+                failure = Problem(error)
             }
         }
     }

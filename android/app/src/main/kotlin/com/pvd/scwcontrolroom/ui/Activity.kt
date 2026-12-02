@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pvd.scwcontrolroom.kit.ApiException
+import com.pvd.scwcontrolroom.kit.Problem
 import com.pvd.scwcontrolroom.kit.AuditEvent
 import com.pvd.scwcontrolroom.kit.DatabaseBackup
 import com.pvd.scwcontrolroom.kit.Detail
@@ -36,7 +37,7 @@ fun ActivityScreen(kind: LogKind, id: String) {
     val pro = LocalPro.current
     val audit = model.auditResource(kind, id)
     var events by remember { mutableStateOf<List<AuditEvent>?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
 
     suspend fun load() {
         val (region, keyIDs) = audit ?: return
@@ -44,11 +45,11 @@ fun ActivityScreen(kind: LogKind, id: String) {
             events = model.withKeys(keyIDs) { it.events(region, id) }
             failure = null
         } catch (error: ApiException) {
-            failure = if (error.isForbidden) {
+            failure = Problem.of(error, if (error.isForbidden) {
                 "This key may not read Audit Trail. Give its application the AuditTrailReadOnly permission set, at organization level."
-            } else error.message
+            } else null)
         } catch (error: Exception) {
-            failure = error.message ?: error.toString()
+            failure = Problem.of(error)
         }
     }
 
@@ -91,12 +92,12 @@ fun ActivityScreen(kind: LogKind, id: String) {
 fun DatabaseBackups(region: Region, instanceID: String, keyIDs: List<String>) {
     val model = LocalModel.current
     var backups by remember { mutableStateOf<List<DatabaseBackup>?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
+    var failure by remember { mutableStateOf<Problem?>(null) }
     LaunchedEffect(instanceID) {
         try {
             backups = model.withKeys(keyIDs) { it.databaseBackups(region, instanceID) }
         } catch (error: Exception) {
-            failure = error.message ?: error.toString()
+            failure = Problem.of(error)
         }
     }
     SectionHeader("Backups")
