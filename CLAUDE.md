@@ -108,7 +108,10 @@ same split as iOS:
   FileProvider on Android. The demo builds a one-page PDF (`Demo.invoicePDF`).
 - Logs: the app lists the project's Cockpit log data sources in the region and
   queries each one's Loki with `{resource_id="<id>"}`, authenticated with the
-  IAM secret key (`X-Auth-Token`). Scaleway labels serverless logs that way;
+  IAM secret key (`X-Auth-Token`). A data source that fails (Cockpit answers
+  502 now and then; a custom source may be broken) is left out while another
+  answers (`eachSource`), and `send` retries reads that get 502, 503 or 504,
+  as it does any 429; actions are never repeated. Scaleway labels serverless logs that way;
   the instance guide's Alloy config adds the same label. The period is a
   preset or custom dates. Lines can be filtered by level (error, warning,
   info, debug, other): `logLevel` reads it from the stream's `level`,

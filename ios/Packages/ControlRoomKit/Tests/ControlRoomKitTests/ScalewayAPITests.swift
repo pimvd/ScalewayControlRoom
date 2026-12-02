@@ -399,6 +399,45 @@ final class ScalewayAPITests: XCTestCase {
         XCTAssertEqual(app.details.filter(\.key).map(\.label), ["Registry image", "CPU limit"])
     }
 
+    func testAFailingCockpitSourceIsLeftOutAndAFailedGatewayRetried() async throws {
+        /// Two data sources: "bad" always fails, "good" fails once with 502.
+        final class Sources: HTTPTransport, @unchecked Sendable {
+            var goodCalls = 0
+            func send(_ request: URLRequest) async throws -> (Data, Int) {
+                let url = request.url!
+                if url.path.hasSuffix("/data-sources") {
+                    return (Data(#"{"data_sources": [{"url": "https://bad.cockpit"}, {"url": "https://good.cockpit"}]}"#.utf8), 200)
+                }
+                if url.host == "bad.cockpit" { return (Data("<html>oops</html>".utf8), 500) }
+                goodCalls += 1
+                if goodCalls == 1 { return (Data("<html>bad gateway</html>".utf8), 502) }
+                return (Data(#"{"status": "success", "data": ["requests_total"]}"#.utf8), 200)
+            }
+        }
+        let transport = Sources()
+        let names = try await ScalewayAPI(key: key, transport: transport)
+            .metricNames(target: CockpitTarget(projectID: "p", region: .frPar, resourceID: "r1"), from: Date().addingTimeInterval(-3600), to: Date())
+        XCTAssertEqual(names.names, ["requests_total"])
+        XCTAssertEqual(transport.goodCalls, 2)
+        // Actions are never repeated: they may have happened.
+        XCTAssertTrue(ScalewayAPI.retried(502, method: "GET"))
+        XCTAssertFalse(ScalewayAPI.retried(502, method: "POST"))
+        XCTAssertTrue(ScalewayAPI.retried(429, method: "POST"))
+    }
+
+    func testAllCockpitSourcesFailingIsSaidPlainly() async throws {
+        let transport = FakeTransport()
+        transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = (200, #"{"data_sources": [{"url": "https://a.cockpit"}]}"#)
+        transport.responses["/loki/api/v1/query_range"] = (500, "<html>oops</html>")
+        do {
+            _ = try await ScalewayAPI(key: key, transport: transport)
+                .logs(target: CockpitTarget(projectID: "p", region: .frPar, resourceID: "r1"), from: Date().addingTimeInterval(-3600), to: Date(), levels: [])
+            XCTFail("expected an error")
+        } catch let error as APIError {
+            XCTAssertEqual(error.message, "Scaleway did not answer (HTTP 500). Try again in a moment.")
+        }
+    }
+
     func testJobLogsAreFoundByJobDefinition() async throws {
         let transport = FakeTransport()
         transport.responses["/cockpit/v1/regions/fr-par/data-sources"] = (200,

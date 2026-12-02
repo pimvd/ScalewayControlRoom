@@ -59,16 +59,38 @@ public struct ScalewayAPI: ScalewayClient {
         request.setValue(key.secretKey, forHTTPHeaderField: "X-Auth-Token")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var (data, status) = try await transport.send(request)
-        // Too many requests at once: wait a little, then try again.
-        for attempt in 1...3 where status == 429 {
+        // Too many requests at once, or a gateway that failed (Cockpit's
+        // answer 502 now and then): wait a little, then try again. Only
+        // reads are repeated; an action might have happened.
+        for attempt in 1...3 where Self.retried(status, method: method) {
             try await Task.sleep(for: .seconds(attempt))
             (data, status) = try await transport.send(request)
         }
         guard (200..<300).contains(status) else {
-            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.message ?? "HTTP \(status)"
+            let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.message
+                ?? (status >= 500 ? "Scaleway did not answer (HTTP \(status)). Try again in a moment." : "HTTP \(status)")
             throw APIError(status: status, message: message)
         }
         return data
+    }
+
+    static func retried(_ status: Int, method: String) -> Bool {
+        status == 429 || (method == "GET" && [502, 503, 504].contains(status))
+    }
+
+    /// Asks each Cockpit data source; one that fails (a custom source can)
+    /// is left out while another answers.
+    private func eachSource<T>(_ sources: [URL], _ ask: (URL) async throws -> T) async throws -> [T] {
+        var answers: [T] = []
+        var firstError: Error?
+        for source in sources {
+            do { answers.append(try await ask(source)) } catch {
+                if error is CancellationError { throw error }
+                firstError = firstError ?? error
+            }
+        }
+        if answers.isEmpty, let firstError { throw firstError }
+        return answers
     }
 
     private func url(_ path: String, _ query: [String: String] = [:], base: URL = ScalewayAPI.base) -> URL {
@@ -378,15 +400,14 @@ public struct ScalewayAPI: ScalewayClient {
     public func logs(target: CockpitTarget, from: Date, to: Date, levels: Set<LogLevel>) async throws -> LogResult {
         let sources = try await dataSources(target, type: "logs")
         func nanoseconds(_ date: Date) -> String { "\(Int64(date.timeIntervalSince1970 * 1000))000000" }
-        var responses: [LokiResponse] = []
-        for base in sources {
-            responses.append(try await send(url("loki/api/v1/query_range", [
+        let responses: [LokiResponse] = try await eachSource(sources) { base in
+            try await send(url("loki/api/v1/query_range", [
                 "query": logQuery(selector: target.selector, levels: levels),
                 "start": nanoseconds(from),
                 "end": nanoseconds(to),
                 "limit": String(Self.logLimit),
                 "direction": "backward",
-            ], base: base), decoder: JSONDecoder()))
+            ], base: base), decoder: JSONDecoder())
         }
         return LogResult(sources: sources.count, lines: Self.logLines(responses))
     }
@@ -395,26 +416,35 @@ public struct ScalewayAPI: ScalewayClient {
 
     public func metricNames(target: CockpitTarget, from: Date, to: Date) async throws -> MetricNames {
         let sources = try await dataSources(target, type: "metrics")
-        var names = Set<String>()
-        for base in sources {
-            let response: PrometheusNames = try await send(url("prometheus/api/v1/label/__name__/values", [
+        let responses: [PrometheusNames] = try await eachSource(sources) { base in
+            try await send(url("prometheus/api/v1/label/__name__/values", [
                 "match[]": target.selector,
                 "start": String(Int(from.timeIntervalSince1970)), "end": String(Int(to.timeIntervalSince1970)),
             ], base: base))
-            names.formUnion(response.data)
         }
-        return MetricNames(sources: sources.count, names: names.sorted())
+        return MetricNames(sources: sources.count, names: Set(responses.flatMap(\.data)).sorted())
     }
 
     public func metric(_ name: String, target: CockpitTarget, from: Date, to: Date) async throws -> [MetricSeries] {
         let start = Int(from.timeIntervalSince1970), end = Int(to.timeIntervalSince1970)
         let step = metricStep(seconds: end - start)
+        var firstError: Error?
+        var answered = false
         for base in try await dataSources(target, type: "metrics") {
-            let response: PrometheusMatrix = try await send(url("prometheus/api/v1/query_range", [
-                "query": metricQuery(name, selector: target.selector, step: step),
-                "start": String(start), "end": String(end),
-                "step": String(step),
-            ], base: base))
+            let response: PrometheusMatrix
+            do {
+                response = try await send(url("prometheus/api/v1/query_range", [
+                    "query": metricQuery(name, selector: target.selector, step: step),
+                    "start": String(start), "end": String(end),
+                    "step": String(step),
+                ], base: base))
+            } catch {
+                // Another source may have it.
+                if error is CancellationError { throw error }
+                firstError = firstError ?? error
+                continue
+            }
+            answered = true
             // The first source with data is the one that has the metric.
             let series = response.data.result.filter { !$0.values.isEmpty }.map { s in
                 MetricSeries(instance: s.metric?["resource_instance"] ?? "",
@@ -422,6 +452,7 @@ public struct ScalewayAPI: ScalewayClient {
             }
             if !series.isEmpty { return series.sorted { $0.instance < $1.instance } }
         }
+        if !answered, let firstError { throw firstError }
         return []
     }
 
