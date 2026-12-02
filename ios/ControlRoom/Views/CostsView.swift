@@ -46,6 +46,20 @@ struct CostsView: View {
                     }
                 }
             }
+            if isPro && !model.unusedResources.isEmpty {
+                // Billed, doing nothing: worth a look.
+                Section("Paid for, not used") {
+                    ForEach(model.unusedResources) { listed in
+                        NavigationLink(value: Destination.resource(listed.id)) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(listed.item.name)
+                                Text("\(listed.item.type) · \(listed.item.unused) · \(listed.item.location)")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
             ForEach(results) { result in
                 if let error = result.error { ProblemBanner(text: "\(result.key.label): \(error)") }
                 if let costs = result.costs, isPro {
@@ -68,6 +82,8 @@ struct CostsView: View {
         .navigationTitle("Costs")
         .refreshable { await load() }
         .task(id: "\(period)-\(model.keys.map(\.id))") { await load() }
+        // The resources are listed once for the Other tab and here.
+        .task(id: model.keys.map(\.id)) { if isPro { await model.loadResourcesIfNeeded() } }
         .sheet(isPresented: $showPro) { ProView() }
         .quickLookPreview($invoicePreview)
     }

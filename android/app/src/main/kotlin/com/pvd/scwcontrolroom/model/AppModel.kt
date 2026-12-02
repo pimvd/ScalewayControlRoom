@@ -7,6 +7,11 @@ import androidx.compose.runtime.setValue
 import com.pvd.scwcontrolroom.kit.ApiException
 import com.pvd.scwcontrolroom.kit.ApiKey
 import com.pvd.scwcontrolroom.kit.CockpitTarget
+import com.pvd.scwcontrolroom.kit.Incident
+import com.pvd.scwcontrolroom.kit.JobRun
+import com.pvd.scwcontrolroom.kit.StatusPage
+import com.pvd.scwcontrolroom.kit.Period
+import com.pvd.scwcontrolroom.kit.jobAndRun
 import com.pvd.scwcontrolroom.kit.Listed
 import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.Region
@@ -74,6 +79,23 @@ class AppModel(private val store: KeyStorage) {
 
     fun price(server: Server): Double? = prices["${server.zone.id}/${server.commercialType}"]
 
+    /** Scaleway's open incidents in the regions of what the keys see. */
+    var incidents by mutableStateOf(emptyList<Incident>())
+        private set
+
+    /** The job runs the screens have loaded, by run ID: a run's logs and metrics screens start on its window. */
+    private val jobRuns = mutableMapOf<String, JobRun>()
+
+    fun remember(runs: List<JobRun>) {
+        for (run in runs) jobRuns[run.id] = run
+    }
+
+    /** The period a logs or metrics screen starts on: a job run's own window, else the last hour. */
+    fun startPeriod(kind: LogKind, id: String): Period {
+        val run = if (kind == LogKind.JOB_RUN) jobRuns[jobAndRun(id).second] else null
+        return run?.logWindow()?.let { (from, to) -> Period(from, to) } ?: Period()
+    }
+
     fun cockpitResource(kind: LogKind, id: String): CockpitResource? = when (kind) {
         LogKind.INSTANCE -> servers.firstOrNull { it.id == id }?.let { listed ->
             val server = listed.item
@@ -84,6 +106,12 @@ class AppModel(private val store: KeyStorage) {
         }
         LogKind.RESOURCE -> resources.firstOrNull { it.id == id }?.let { listed ->
             listed.item.cockpitTarget?.let { CockpitResource(it, listed.keyIDs, null) }
+        }
+        // Cockpit labels a run's logs and metrics with the run's ID.
+        LogKind.JOB_RUN -> jobAndRun(id).let { (job, run) ->
+            serverless.firstOrNull { it.id == job }?.let { listed ->
+                CockpitResource(CockpitTarget(listed.item.projectID, listed.item.region, run), listed.keyIDs, null)
+            }
         }
     }
 
@@ -187,7 +215,31 @@ class AppModel(private val store: KeyStorage) {
         }
         loadPrices()
         pollWhileBusy()
+        loadIncidents()
     }
+
+    /** Reads Scaleway's status page. Not for the demo alone: its pictures would show whatever is going on that day. */
+    private suspend fun loadIncidents() {
+        if (keys.none { !it.isDemo }) {
+            incidents = emptyList()
+            return
+        }
+        val all = attempt { StatusPage().incidents() }.getOrNull() ?: return
+        val regions = (servers.map { it.item.zone.region } + serverless.map { it.item.region } + resources.mapNotNull { it.item.region }).toSet()
+        incidents = all.filter { it.affects(regions) }
+    }
+
+    /** Where Audit Trail keeps a resource's events, and the keys that see it. */
+    fun auditResource(kind: LogKind, id: String): Pair<Region, List<String>>? = when (kind) {
+        LogKind.INSTANCE -> servers.firstOrNull { it.id == id }?.let { it.item.zone.region to it.keyIDs }
+        LogKind.SERVERLESS -> serverless.firstOrNull { it.id == id }?.let { it.item.region to it.keyIDs }
+        // Global products' events are kept in Paris.
+        LogKind.RESOURCE -> resources.firstOrNull { it.id == id }?.let { (it.item.region ?: Region.FR_PAR) to it.keyIDs }
+        LogKind.JOB_RUN -> null
+    }
+
+    /** Resources billed for nothing ([Resource.unused]). */
+    val unusedResources: List<Listed<Resource>> get() = resources.filter { it.item.unused.isNotEmpty() }
 
     private suspend fun list(key: ApiKey): Listing = coroutineScope {
         val api = clientFor(key)

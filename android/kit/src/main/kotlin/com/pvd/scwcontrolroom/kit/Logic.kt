@@ -148,6 +148,89 @@ fun isInstanceCount(name: String): Boolean = name.endsWith("instances_total")
 fun isCounter(name: String): Boolean =
     !isInstanceCount(name) && (name.endsWith("_total") || name.endsWith("_count") || name.endsWith("_sum"))
 
+/**
+ * An Audit Trail method as people read it: "UpdateContainer" → "Update
+ * container"; an instance action says which ("Server action: poweroff").
+ */
+fun auditAction(method: String, action: String? = null): String {
+    val words = mutableListOf<StringBuilder>()
+    for (character in method) {
+        if (character.isUpperCase() || words.isEmpty()) words += StringBuilder().append(character) else words.last().append(character)
+    }
+    val text = words.mapIndexed { i, word -> if (i == 0) word.toString() else word.toString().lowercase() }.joinToString(" ")
+    return if (action != null) "$text: $action" else text
+}
+
+/**
+ * The next time a 5-field cron schedule fires after [after], in [timeZone]
+ * (IANA; UTC when unknown). Supports `*`, lists, ranges and steps; as in
+ * Vixie cron, when both day fields are restricted either may match. Null
+ * when it cannot be read or does not fire within a year.
+ */
+fun nextRun(cron: String, timeZone: String, after: Instant): Instant? {
+    val fields = cron.split(" ").filter { it.isNotEmpty() }
+    val ranges = listOf(0..59, 0..23, 1..31, 1..12, 0..7)
+    if (fields.size != 5) return null
+    val sets = fields.zip(ranges).map { (field, range) -> cronValues(field, range) ?: return null }
+    val (minutes, hours, days, months) = sets
+    val weekdays = sets[4].map { it % 7 }.toSet() // 7 is Sunday too
+    val anyDay = fields[2] == "*"
+    val anyWeekday = fields[4] == "*"
+    val zone = runCatching { java.time.ZoneId.of(timeZone) }.getOrDefault(java.time.ZoneOffset.UTC)
+    // A day at a time until the day matches, then the first matching hour and minute in it.
+    var day = after.atZone(zone).toLocalDate()
+    repeat(366) {
+        val dayMatches = day.dayOfMonth in days
+        val weekdayMatches = day.dayOfWeek.value % 7 in weekdays
+        val matches = when {
+            anyDay && anyWeekday -> true
+            anyDay -> weekdayMatches
+            anyWeekday -> dayMatches
+            else -> dayMatches || weekdayMatches
+        }
+        if (day.monthValue in months && matches) {
+            for (hour in hours.sorted()) for (minute in minutes.sorted()) {
+                val time = day.atTime(hour, minute).atZone(zone).toInstant()
+                if (time > after) return time
+            }
+        }
+        day = day.plusDays(1)
+    }
+    return null
+}
+
+private fun cronValues(field: String, range: IntRange): Set<Int>? {
+    val values = mutableSetOf<Int>()
+    for (part in field.split(",")) {
+        val pieces = part.split("/")
+        if (pieces.size > 2) return null
+        val step = if (pieces.size == 2) pieces[1].toIntOrNull() ?: return null else 1
+        if (step <= 0) return null
+        var low = range.first
+        var high = range.last
+        if (pieces[0] != "*") {
+            val bounds = pieces[0].split("-").map { it.toIntOrNull() ?: return null }
+            if (bounds.size !in 1..2) return null
+            low = bounds[0]
+            high = if (bounds.size == 2) bounds[1] else if (pieces.size == 2) range.last else bounds[0]
+        }
+        if (low !in range || high !in range || low > high) return null
+        values += (low..high step step)
+    }
+    return values
+}
+
+/** "18 of 20 succeeded · typically 4 min 12 s": how a job's latest runs went. */
+fun runSummary(runs: List<JobRun>): String? {
+    val finished = runs.filter { !it.isActive }
+    if (finished.isEmpty()) return null
+    val succeeded = finished.filter { it.state == "succeeded" }
+    var text = "${succeeded.size} of ${finished.size} succeeded"
+    val durations = succeeded.mapNotNull { it.duration() }.sorted()
+    if (durations.isNotEmpty()) text += " · typically " + formatDuration(durations[durations.size / 2])
+    return text
+}
+
 /** A run's length: "45 s", "4 min 12 s", "1 h 5 min". */
 fun formatDuration(seconds: Double): String {
     val s = maxOf(0L, Math.round(seconds))
@@ -206,14 +289,18 @@ fun metricQuery(name: String, selector: String, step: Int = 15): String {
  * `_status`, carry their meaning in labels and are always 1.
  */
 fun isChartable(name: String): Boolean =
-    !name.endsWith("_info") && !(name.startsWith("serverless_") && name.endsWith("_status"))
+    !name.endsWith("_info") && !(name.startsWith("serverless_") && name.endsWith("_status")) && ":state_" !in name
 
 /**
  * A readable title: "serverless_container_cpu_usage_ratio" → "CPU usage".
  * The value already shows the unit, so "bytes" goes where enough is left.
+ * A recording rule ("serverless_job_run:memory_usage_bytes",
+ * "…:cpu_usage_seconds_total:rate30s") is titled by its middle part.
  */
 fun metricTitle(name: String): String {
-    val words = name.replace(Regex("^serverless_(container|function|job)_"), "").split("_").toMutableList()
+    val parts = name.split(":")
+    val metric = if (parts.size > 1) parts[1] else name
+    val words = metric.replace(Regex("^serverless_(container|function|job)_"), "").split("_").toMutableList()
     if (words.size > 1 && words.last() in listOf("total", "ratio")) words.removeAt(words.lastIndex)
     if (words.size > 2 && words.last() == "bytes") words.removeAt(words.lastIndex)
     val title = words.joinToString(" ") { if (it in listOf("cpu", "http")) it.uppercase() else it }
@@ -224,11 +311,41 @@ fun metricTitle(name: String): String {
 fun instanceLabel(instance: String): String = instance.split("-").lastOrNull { it.isNotEmpty() } ?: instance
 
 /** About a hundred points over the period, never closer than 15 seconds. */
-fun metricStep(minutes: Int): Int = maxOf(15, minutes * 60 / 100)
+fun metricStep(seconds: Long): Long = maxOf(15L, seconds / 100)
+
+/**
+ * The period of a logs or metrics screen: the last [minutes] up to now, or
+ * custom dates (`minutes == CUSTOM`).
+ */
+data class Period(val minutes: Int, val from: Instant, val to: Instant) {
+    constructor(minutes: Int = 60, now: Instant = Instant.now()) : this(minutes, now.minusSeconds(minutes * 60L), now)
+    constructor(from: Instant, to: Instant) : this(CUSTOM, from, to)
+
+    val isCustom: Boolean get() = minutes == CUSTOM
+
+    /** What to ask Cockpit for: the custom dates, or the last [minutes]. */
+    fun window(now: Instant = Instant.now()): Pair<Instant, Instant> =
+        if (isCustom) from to to else now.minusSeconds(minutes * 60L) to now
+
+    /** Beyond a day, a time alone does not say which day. */
+    val spansDays: Boolean
+        get() = window().let { (from, to) -> to.epochSecond - from.epochSecond > 86400 }
+
+    /** Picks a preset or custom; custom dates start as the period they replace. */
+    fun select(minutes: Int, now: Instant = Instant.now()): Period =
+        if (minutes == CUSTOM && !isCustom) window(now).let { (from, to) -> Period(CUSTOM, from, to) } else copy(minutes = minutes)
+
+    companion object {
+        const val CUSTOM = 0
+        /** From 15 minutes to 30 days. What a long period shows depends on how long Cockpit keeps the data. */
+        val presets = listOf(15 to "15m", 60 to "1h", 1440 to "24h", 10080 to "7d", 43200 to "30d")
+    }
+}
 
 /** A value in the unit its name suggests, per second for counters. */
 fun formatMetric(value: Double, name: String): String {
-    val perSecond = if (isCounter(name)) "/s" else ""
+    // A counter is shown as its rate; a recording rule may be a rate already.
+    val perSecond = if (isCounter(name) || ":rate" in name) "/s" else ""
     if (value == 0.0) return "0$perSecond"
     if (isInstanceCount(name)) return fixed(value, 0)
     if (name.contains("bytes")) {

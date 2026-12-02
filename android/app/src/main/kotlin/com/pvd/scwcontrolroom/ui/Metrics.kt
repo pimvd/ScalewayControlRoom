@@ -28,6 +28,7 @@ import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.MetricNames
 import com.pvd.scwcontrolroom.kit.MetricPoint
 import com.pvd.scwcontrolroom.kit.MetricSeries
+import com.pvd.scwcontrolroom.kit.Period
 import com.pvd.scwcontrolroom.kit.formatMetric
 import com.pvd.scwcontrolroom.kit.isChartable
 import com.pvd.scwcontrolroom.kit.isCounter
@@ -45,7 +46,8 @@ fun MetricsScreen(kind: LogKind, id: String) {
     val pro = LocalPro.current
     val navigator = LocalNavigator.current
     val resource = model.cockpitResource(kind, id)
-    var minutes by rememberSaveable { mutableStateOf(60) }
+    /** A job run's own window, else the last hour. */
+    var period by remember { mutableStateOf(model.startPeriod(kind, id)) }
     var result by remember { mutableStateOf<MetricNames?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     // Bumped by pull to refresh, so every chart reloads.
@@ -55,13 +57,14 @@ fun MetricsScreen(kind: LogKind, id: String) {
         val target = resource?.target ?: return
         failure = null
         try {
-            result = model.withKeys(resource.keyIDs) { it.metricNames(target, minutes) }
+            val (from, to) = period.window()
+            result = model.withKeys(resource.keyIDs) { it.metricNames(target, from, to) }
         } catch (error: Exception) {
             failure = cockpitFailure(error)
         }
     }
 
-    LaunchedEffect(minutes, resource != null) { load() }
+    LaunchedEffect(period, resource != null) { load() }
 
     Screen("Metrics") {
         when {
@@ -71,11 +74,11 @@ fun MetricsScreen(kind: LogKind, id: String) {
                 reloads += 1
                 load()
             }) {
-                item { PeriodPicker(minutes) { minutes = it } }
+                item { PeriodPicker(period) { period = it } }
                 failure?.let { item { ProblemBanner(it) } }
                 if (result == null && failure == null) item { Loading() }
                 items(result?.names.orEmpty().filter(::isChartable), key = { it }) { name ->
-                    MetricCard(kind, id, name, minutes, reloads) { navigator.push(Destination.Metric(kind, id, name)) }
+                    MetricCard(kind, id, name, period, reloads) { navigator.push(Destination.Metric(kind, id, name)) }
                     Divider()
                 }
                 if (result?.names?.isEmpty() == true) {
@@ -97,9 +100,10 @@ fun MetricsScreen(kind: LogKind, id: String) {
 }
 
 /** Loads one metric's series per instance. */
-private suspend fun loadSeries(model: AppModel, kind: LogKind, id: String, name: String, minutes: Int): List<MetricSeries> {
+private suspend fun loadSeries(model: AppModel, kind: LogKind, id: String, name: String, period: Period): List<MetricSeries> {
     val resource = model.cockpitResource(kind, id) ?: return emptyList()
-    return model.withKeys(resource.keyIDs) { it.metric(name, resource.target, minutes) }
+    val (from, to) = period.window()
+    return model.withKeys(resource.keyIDs) { it.metric(name, resource.target, from, to) }
 }
 
 /** The newest value of any instance. */
@@ -107,14 +111,14 @@ private fun latest(series: List<MetricSeries>): MetricPoint? = series.mapNotNull
 
 /** One metric on the dashboard: title, latest value and a small chart. */
 @Composable
-private fun MetricCard(kind: LogKind, id: String, name: String, minutes: Int, reloads: Int, onClick: () -> Unit) {
+private fun MetricCard(kind: LogKind, id: String, name: String, period: Period, reloads: Int, onClick: () -> Unit) {
     val model = LocalModel.current
     var series by remember { mutableStateOf<List<MetricSeries>?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(minutes, reloads) {
+    LaunchedEffect(period, reloads) {
         failure = null
         try {
-            series = loadSeries(model, kind, id, name, minutes)
+            series = loadSeries(model, kind, id, name, period)
         } catch (error: Exception) {
             failure = cockpitFailure(error)
         }
@@ -141,24 +145,25 @@ private fun MetricCard(kind: LogKind, id: String, name: String, minutes: Int, re
 @Composable
 fun MetricChartScreen(kind: LogKind, id: String, name: String) {
     val model = LocalModel.current
-    var minutes by rememberSaveable { mutableStateOf(60) }
+    /** A job run's own window, else the last hour. */
+    var period by remember { mutableStateOf(model.startPeriod(kind, id)) }
     var series by remember { mutableStateOf<List<MetricSeries>?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
 
     suspend fun load() {
         failure = null
         try {
-            series = loadSeries(model, kind, id, name, minutes)
+            series = loadSeries(model, kind, id, name, period)
         } catch (error: Exception) {
             failure = cockpitFailure(error)
         }
     }
 
-    LaunchedEffect(minutes) { load() }
+    LaunchedEffect(period) { load() }
 
     Screen(metricTitle(name)) {
         RefreshList(onRefresh = { load() }) {
-            item { PeriodPicker(minutes) { minutes = it } }
+            item { PeriodPicker(period) { period = it } }
             failure?.let { item { ProblemBanner(it) } }
             item {
                 val loaded = series

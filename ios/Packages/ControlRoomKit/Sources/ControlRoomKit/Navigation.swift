@@ -4,9 +4,19 @@ public enum AppTab: String, Hashable, Sendable {
     case instances, serverless, other, costs, settings
 }
 
-/// Which kind of resource a logs or metrics screen is for.
+/// Which kind of resource a logs or metrics screen is for. A job run's ID
+/// is "<job ID>/<run ID>" (`runID(job:run:)`).
 public enum LogKind: String, Hashable, Sendable {
-    case instance, serverless, resource
+    case instance, serverless, resource, jobRun
+}
+
+/// The logs and metrics ID of a job run.
+public func runID(job: String, run: String) -> String { "\(job)/\(run)" }
+
+/// The job and run of a job run's logs and metrics ID.
+public func jobAndRun(_ id: String) -> (job: String, run: String) {
+    let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
+    return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
 }
 
 /// Screens pushed onto a tab's navigation stack.
@@ -19,6 +29,8 @@ public enum Destination: Hashable, Sendable {
     case metric(LogKind, String, name: String)
     /// A run of a serverless job.
     case jobRun(job: String, run: String)
+    /// What was done to a resource, from Audit Trail.
+    case activity(LogKind, String)
 }
 
 /// Where a screenshot route ("/costs", "/instance/demo-1",
@@ -47,18 +59,21 @@ public func screenshotDestination(_ route: String) -> (tab: AppTab, path: [Desti
         return (.costs, [])
     case "settings":
         return (.settings, [])
-    case "logs", "metrics", "metric":
+    case "logs", "metrics", "metric", "activity":
         let id = query["id"] ?? ""
         let kind = LogKind(rawValue: query["kind"] ?? "") ?? .instance
         let screen: [Destination] = switch parts[0] {
         case "logs": [.logs(kind, id)]
         case "metrics": [.metrics(kind, id)]
+        case "activity": [.activity(kind, id)]
         default: [.metrics(kind, id), .metric(kind, id, name: query["name"] ?? "")]
         }
+        let (job, run) = jobAndRun(id)
         return switch kind {
         case .instance: (.instances, [.instance(id)] + screen)
         case .serverless: (.serverless, [.serverless(id)] + screen)
         case .resource: (.other, [.resource(id)] + screen)
+        case .jobRun: (.serverless, [.serverless(job), .jobRun(job: job, run: run)] + screen)
         }
     default:
         return (.instances, [])

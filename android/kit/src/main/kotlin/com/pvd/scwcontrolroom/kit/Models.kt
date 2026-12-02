@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.Serializable
 
 /** Something listed by its ID, so several keys' lists can be merged. */
@@ -83,9 +84,12 @@ data class ServerlessApp(
     val endpoint: String,
     val minScale: Int,
     val maxScale: Int,
-    /** A job's cron schedule with its time zone; empty for the others. */
-    val schedule: String = "",
-    /** Every field of its list item, for the "All fields" list. */
+    /** A job's cron schedule ("0 3 * * *") and its IANA time zone; empty for the others. */
+    val cron: String = "",
+    val timeZone: String = "",
+    /** What Scaleway says went wrong, when it is in error. */
+    val error: String = "",
+    /** Every field of its list item, the kind's key fields first. */
     val details: List<Detail> = emptyList(),
 ) : Identified {
     enum class Kind(val id: String) {
@@ -93,7 +97,18 @@ data class ServerlessApp(
 
         /** "Containers", "Functions", "Jobs". */
         val plural: String get() = id.replaceFirstChar { it.uppercase() } + "s"
+
+        /** The fields its screen shows first, as [Product.keyFields] does. */
+        val keyFields: List<String>
+            get() = when (this) {
+                CONTAINER -> listOf("registry_image", "cpu_limit", "memory_limit", "privacy", "port", "timeout", "updated_at")
+                FUNCTION -> listOf("runtime", "handler", "cpu_limit", "memory_limit", "privacy", "timeout", "updated_at")
+                JOB -> listOf("image_uri", "command", "cpu_limit", "memory_limit", "job_timeout", "updated_at")
+            }
     }
+
+    /** "0 3 * * * (Europe/Paris)". */
+    val schedule: String get() = if (cron.isEmpty()) "" else "$cron ($timeZone)"
 
     /** Cockpit labels a job's logs with its definition; their resource_id is the run. */
     val cockpitTarget: CockpitTarget
@@ -125,6 +140,14 @@ data class JobRun(
     val terminated: Instant? = null,
     val exitCode: Int? = null,
     val error: String = "",
+    /** mVCPU and MB. */
+    val cpuLimit: Int? = null,
+    val memoryLimit: Int? = null,
+    val attempts: Int? = null,
+    /** The command it ran, empty for the image's own. */
+    val command: String = "",
+    /** Name → value, sorted by name. */
+    val environment: List<Pair<String, String>> = emptyList(),
     /** Every field of it, for the "All fields" list. */
     val details: List<Detail> = emptyList(),
 ) : Identified {
@@ -157,6 +180,16 @@ data class JobRun(
                 terminated = item.str("terminated_at")?.let(::parseScalewayDate),
                 exitCode = item.num("exit_code")?.toInt(),
                 error = item.str("error_message").orEmpty(),
+                cpuLimit = item.num("cpu_limit")?.toInt(),
+                memoryLimit = item.num("memory_limit")?.toInt(),
+                attempts = item.num("attempts")?.toInt(),
+                // v1alpha1 has `command`; newer runs also `startup_command` and `args`.
+                command = item.str("command")
+                    ?: (item.arr("startup_command").orEmpty() + item.arr("args").orEmpty())
+                        .mapNotNull { (it as? JsonPrimitive)?.content }.joinToString(" "),
+                environment = item["environment_variables"].obj.orEmpty()
+                    .mapNotNull { (name, value) -> (value as? JsonPrimitive)?.content?.let { name to it } }
+                    .sortedBy { it.first },
                 details = Detail.all(item),
             )
         }
@@ -165,6 +198,45 @@ data class JobRun(
 
 /** A schedule that calls a serverless function. */
 data class FunctionCron(val name: String, val schedule: String, val status: String)
+
+/** Something done to a resource, from Audit Trail. */
+data class AuditEvent(
+    val time: Instant,
+    /** "Server action: poweroff", "Update container". */
+    val action: String,
+    /** The user's email or the application's name, else its ID. */
+    val who: String,
+    val sourceIP: String = "",
+    /** The key was not allowed to do it (403). */
+    val denied: Boolean = false,
+)
+
+/** A backup of a Managed Database. */
+data class DatabaseBackup(
+    val name: String,
+    /** The database it holds. */
+    val database: String,
+    val status: String,
+    val created: Instant?,
+    val expires: Instant? = null,
+    val size: Long? = null,
+)
+
+/** An open incident on Scaleway's status page. */
+data class Incident(
+    val name: String,
+    /** investigating, identified, monitoring. */
+    val status: String,
+    val url: String,
+    /** Its components' names: zones ("nl-ams-1"), products. */
+    val components: List<String>,
+) {
+    /** It names a zone or a region of [regions], in a component or its title. */
+    fun affects(regions: Set<Region>): Boolean {
+        val text = (components + name).joinToString(" ").lowercase()
+        return regions.any { it.id in text }
+    }
+}
 
 /** What a function answered when the app called its endpoint. */
 data class EndpointResponse(val status: Int, val body: String, val seconds: Double)
@@ -287,6 +359,10 @@ interface ScalewayClient {
     suspend fun startJob(region: Region, jobID: String)
     suspend fun stopJobRun(region: Region, id: String)
     suspend fun functionCrons(region: Region, functionID: String): List<FunctionCron>
+    /** What was done to a resource in the last 30 days, newest first. */
+    suspend fun events(region: Region, resourceID: String): List<AuditEvent>
+    /** A Managed Database's latest backups, newest first. */
+    suspend fun databaseBackups(region: Region, instanceID: String): List<DatabaseBackup>
     /** A GET on a function's endpoint, without the API key: it is not Scaleway's to see. */
     suspend fun call(endpoint: String): EndpointResponse
     /** One product's resources in a region or zone (null: a global product). */
@@ -299,10 +375,10 @@ interface ScalewayClient {
      * the caller keeps the ones that are.
      */
     suspend fun logs(target: CockpitTarget, from: Instant, to: Instant, levels: Set<LogLevel>): LogResult
-    /** Which metrics Cockpit has for the resource in the last [minutes]. */
-    suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames
-    /** One metric over the last [minutes], oldest first (see [metricQuery]). One series per instance. */
-    suspend fun metric(name: String, target: CockpitTarget, minutes: Int): List<MetricSeries>
+    /** Which metrics Cockpit has for the resource between [from] and [to]. */
+    suspend fun metricNames(target: CockpitTarget, from: Instant, to: Instant): MetricNames
+    /** One metric between [from] and [to], oldest first (see [metricQuery]). One series per instance. */
+    suspend fun metric(name: String, target: CockpitTarget, from: Instant, to: Instant): List<MetricSeries>
 }
 
 fun clientFor(key: ApiKey): ScalewayClient = if (key.isDemo) DemoClient() else ScalewayApi(key)

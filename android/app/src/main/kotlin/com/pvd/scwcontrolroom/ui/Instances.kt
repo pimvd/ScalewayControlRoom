@@ -73,6 +73,7 @@ private fun InstanceList() {
     val visible = filterServers(model.servers, query, filter)
     RefreshList(onRefresh = { model.refresh() }) {
         item { SearchField(query, "Search name or tag") { query = it } }
+        item { IncidentBanners() }
         items(model.problems.filter { it.area == com.pvd.scwcontrolroom.model.KeyProblem.Area.INSTANCES }) {
             ProblemBanner("${model.label(it.keyID)}: ${it.message}")
         }
@@ -192,6 +193,9 @@ fun InstanceDetailScreen(id: String) {
                     Text("Waiting for Scaleway…", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            // Below the actions, which have to fit on the first screen.
+            Divider()
+            LinkRow("Activity") { navigator.push(Destination.Activity(LogKind.INSTANCE, server.id)) }
             AllFields(server.details)
         }
     }

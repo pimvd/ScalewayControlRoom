@@ -112,6 +112,19 @@ class ResourcesTest {
         assertEquals("512 bytes", Detail.bytes(512))
     }
 
+    @Test fun unusedResources() {
+        fun item(json: String) = Json.parseToJsonElement(json).jsonObject
+        val now = parseScalewayDate("2026-12-01T00:00:00Z")!!
+        assertEquals("Not attached", Resource.unusedReason(item("""{"status": "available", "references": []}"""), "Block volume", now))
+        assertEquals("", Resource.unusedReason(item("""{"status": "in_use", "references": [{"id": "r"}]}"""), "Block volume", now))
+        assertEquals("Not attached", Resource.unusedReason(item("""{"server": null}"""), "Flexible IP", now))
+        assertEquals("", Resource.unusedReason(item("""{"server": {"id": "s1"}}"""), "Flexible IP", now))
+        assertEquals("Not attached", Resource.unusedReason(item("""{}"""), "Local volume", now))
+        assertEquals("Older than 90 days", Resource.unusedReason(item("""{"created_at": "2026-08-01T00:00:00Z"}"""), "Block snapshot", now))
+        assertEquals("", Resource.unusedReason(item("""{"created_at": "2026-11-01T00:00:00Z"}"""), "Block snapshot", now))
+        assertEquals("", Resource.unusedReason(item("""{"status": "available"}"""), "Secret", now))
+    }
+
     @Test fun demoResourcesHaveDetails() {
         assertTrue(Demo.resources.all { it.details.isNotEmpty() })
     }

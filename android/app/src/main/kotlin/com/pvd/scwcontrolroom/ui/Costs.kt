@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pvd.scwcontrolroom.kit.ApiKey
+import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.MonthlyCosts
 import com.pvd.scwcontrolroom.kit.attempt
 import com.pvd.scwcontrolroom.kit.clientFor
@@ -70,6 +71,7 @@ private val issuedFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK).
 fun CostsScreen() {
     val model = LocalModel.current
     val pro = LocalPro.current
+    val navigator = LocalNavigator.current
     var period by rememberSaveable { mutableStateOf(recentPeriods(Instant.now(), 1)[0]) }
     var results by remember { mutableStateOf(emptyList<CostResult>()) }
     var picking by remember { mutableStateOf(false) }
@@ -124,6 +126,8 @@ fun CostsScreen() {
     }
 
     LaunchedEffect(period, model.keys.map { it.id }) { load() }
+    // The resources are listed once for the Other tab and here.
+    LaunchedEffect(model.keys.map { it.id }) { if (isPro) model.loadResourcesIfNeeded() }
 
     Screen("Costs") {
         RefreshList(onRefresh = { load() }) {
@@ -149,6 +153,16 @@ fun CostsScreen() {
                         Text("${formatPeriod(period)}, excluding VAT", style = MaterialTheme.typography.bodyMedium,
                              color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(formatMoney(loaded.sumOf(::total), loaded[0].currency), fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (isPro && model.unusedResources.isNotEmpty()) {
+                // Billed, doing nothing: worth a look.
+                item { SectionHeader("Paid for, not used") }
+                model.unusedResources.forEach { listed ->
+                    item(key = "unused-${listed.id}") {
+                        val r = listed.item
+                        LinkRow(r.name, "${r.type} · ${r.unused} · ${r.location}") { navigator.push(Destination.Resource(r.id)) }
                     }
                 }
             }

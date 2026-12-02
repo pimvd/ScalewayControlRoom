@@ -36,9 +36,11 @@ import com.pvd.scwcontrolroom.kit.EndpointResponse
 import com.pvd.scwcontrolroom.kit.FunctionCron
 import com.pvd.scwcontrolroom.kit.JobRun
 import com.pvd.scwcontrolroom.kit.Listed
-import com.pvd.scwcontrolroom.kit.LogResult
+import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.ServerlessApp
 import com.pvd.scwcontrolroom.kit.formatDuration
+import com.pvd.scwcontrolroom.kit.runID
+import com.pvd.scwcontrolroom.kit.runSummary
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
@@ -63,7 +65,9 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
     LaunchedEffect(reloads) {
         while (true) {
             try {
-                runs = model.withKeys(listed.keyIDs) { it.jobRuns(job.region, job.id) }
+                val loaded = model.withKeys(listed.keyIDs) { it.jobRuns(job.region, job.id) }
+                model.remember(loaded)
+                runs = loaded
                 failure = null
             } catch (error: Exception) {
                 failure = error.message ?: error.toString()
@@ -77,6 +81,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
     RunButton("Run now", busy = starting) { confirming = true }
     SectionHeader("Runs")
     failure?.let { ProblemBanner(it) }
+    runs?.let(::runSummary)?.let { Footnote(it) }
     when {
         runs == null && failure == null -> Loading()
         runs?.isEmpty() == true -> Footnote("This job has not run yet.")
@@ -143,16 +148,15 @@ private fun RunButton(title: String, busy: Boolean, destructive: Boolean = false
     }
 }
 
-/** One run: how it went, its logs from Cockpit, and Stop while it is going. */
+/** One run, as the console's run information shows it, with its logs and metrics, and Stop while it is going. */
 @Composable
 fun JobRunScreen(jobID: String, runID: String) {
     val model = LocalModel.current
+    val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val listed = model.serverless.firstOrNull { it.id == jobID }
     var run by remember { mutableStateOf<JobRun?>(null) }
-    var logs by remember { mutableStateOf<LogResult?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var logFailure by remember { mutableStateOf<String?>(null) }
     var confirmingStop by remember { mutableStateOf(false) }
     var stopping by remember { mutableStateOf(false) }
     if (listed == null) {
@@ -164,15 +168,9 @@ fun JobRunScreen(jobID: String, runID: String) {
     suspend fun load() {
         try {
             val loaded = model.withKeys(listed.keyIDs) { it.jobRun(job.region, runID) }
+            model.remember(listOf(loaded))
             run = loaded
             failure = null
-            val (from, to) = loaded.logWindow()
-            try {
-                logs = model.withKeys(listed.keyIDs) { it.logs(loaded.cockpitTarget(job), from, to, emptySet()) }
-                logFailure = null
-            } catch (error: Exception) {
-                logFailure = cockpitFailure(error)
-            }
         } catch (error: Exception) {
             failure = error.message ?: error.toString()
         }
@@ -200,12 +198,19 @@ fun JobRunScreen(jobID: String, runID: String) {
             current.duration()?.let { LabeledRow("Duration", formatDuration(it)) }
             current.exitCode?.let { LabeledRow("Exit code", it.toString()) }
             if (current.error.isNotEmpty()) LabeledRow("Error", current.error, selectable = true)
+            current.attempts?.let { LabeledRow("Attempts", it.toString()) }
+            current.cpuLimit?.let { LabeledRow("mVCPU", it.toString()) }
+            current.memoryLimit?.let { LabeledRow("Memory", "$it MB") }
+            if (current.command.isNotEmpty()) LabeledRow("Command", current.command, selectable = true)
+            LabeledRow("ID", current.id, selectable = true)
+            Divider()
+            val id = runID(jobID, runID)
+            LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.JOB_RUN, id)) }
+            LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.JOB_RUN, id)) }
             if (current.isActive) RunButton("Stop", busy = stopping, destructive = true) { confirmingStop = true }
-            SectionHeader("Logs")
-            logFailure?.let { ProblemBanner(it) }
-            logs?.lines.orEmpty().forEach { LogLineRow(it) }
-            if (logs?.lines?.isEmpty() == true) {
-                Footnote(if (current.isActive) "No logs yet." else "No logs for this run in Cockpit.")
+            if (current.environment.isNotEmpty()) {
+                SectionHeader("Environment variables")
+                current.environment.forEach { (name, value) -> LabeledRow(name, value, selectable = true) }
             }
             AllFields(current.details)
         }

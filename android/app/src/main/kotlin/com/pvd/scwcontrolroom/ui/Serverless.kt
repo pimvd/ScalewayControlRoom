@@ -14,7 +14,13 @@ import com.pvd.scwcontrolroom.kit.Destination
 import com.pvd.scwcontrolroom.kit.Listed
 import com.pvd.scwcontrolroom.kit.LogKind
 import com.pvd.scwcontrolroom.kit.ServerlessApp
+import com.pvd.scwcontrolroom.kit.nextRun
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import com.pvd.scwcontrolroom.model.KeyProblem
+
+private val nextRunFormat = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", java.util.Locale.UK).withZone(ZoneId.systemDefault())
 
 @Composable
 fun ServerlessScreen() {
@@ -30,6 +36,7 @@ fun ServerlessScreen() {
         val apps = model.serverless.filter { it.item.kind == kind }
         RefreshList(onRefresh = { model.refresh() }) {
             item { Segmented(ServerlessApp.Kind.entries, kind, { it.plural }) { kind = it } }
+            item { IncidentBanners() }
             items(model.problems.filter { it.area == KeyProblem.Area.SERVERLESS }) {
                 ProblemBanner("${model.label(it.keyID)}: ${it.message}")
             }
@@ -72,21 +79,29 @@ fun ServerlessDetailScreen(id: String) {
     val job = app.kind == ServerlessApp.Kind.JOB
     Screen(app.name) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (app.error.isNotEmpty()) ProblemBanner(app.error)
             LabeledRow("Kind", "Serverless ${app.kind.id}")
             LabeledRow(if (job) "Last run" else "Status", app.status)
             LabeledRow("Region", app.region.id)
             if (job) {
                 if (app.schedule.isNotEmpty()) LabeledRow("Schedule", app.schedule)
+                nextRun(app.cron, app.timeZone, Instant.now())?.let { LabeledRow("Next run", nextRunFormat.format(it)) }
             } else {
                 LabeledRow("Scale", "${app.minScale} to ${app.maxScale}")
             }
             if (app.endpoint.isNotEmpty()) LabeledRow("Endpoint", app.endpoint, selectable = true)
             LabeledRow("Project", app.projectID, selectable = true)
             LabeledRow("Seen by", listed.keyIDs.joinToString(", ") { model.label(it) })
+            val keyFields = app.details.filter { it.key }
+            if (keyFields.isNotEmpty()) {
+                SectionHeader("Details")
+                keyFields.forEach { DetailRow(it) }
+            }
             Divider()
-            // Cockpit keeps logs for jobs, but no metrics.
+            // Cockpit keeps logs for jobs, but no metrics; Audit Trail does not cover jobs.
             if (!job) LinkRow("Metrics") { navigator.push(Destination.Metrics(LogKind.SERVERLESS, app.id)) }
             LinkRow("Logs") { navigator.push(Destination.Logs(LogKind.SERVERLESS, app.id)) }
+            if (!job) LinkRow("Activity") { navigator.push(Destination.Activity(LogKind.SERVERLESS, app.id)) }
             when (app.kind) {
                 ServerlessApp.Kind.JOB -> JobRuns(listed)
                 ServerlessApp.Kind.FUNCTION -> FunctionRun(listed)

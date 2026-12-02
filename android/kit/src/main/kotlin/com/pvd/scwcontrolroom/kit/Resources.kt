@@ -1,5 +1,6 @@
 package com.pvd.scwcontrolroom.kit
 
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -36,6 +37,8 @@ data class Resource(
     /** Whether Scaleway sends its metrics and logs to Cockpit ([Product]). */
     val hasMetrics: Boolean = false,
     val hasLogs: Boolean = false,
+    /** Why it is billed for nothing ("Not attached"), else empty. */
+    val unused: String = "",
 ) : Identified {
     /** The region of a regional or zonal resource; global ones have none. */
     val region: Region? get() = Region.of(location) ?: Zone.of(location)?.region
@@ -55,7 +58,7 @@ data class Resource(
          * little differently: the Instance API says `project` and `state`, DNS
          * zones have no ID, IPs no name.
          */
-        fun parse(item: JsonObject, product: Product, place: String?): Resource? {
+        fun parse(item: JsonObject, product: Product, place: String?, now: Instant = Instant.now()): Resource? {
             // Scaleway's own private DNS zones for VPCs, named by IDs: not managed by anyone.
             if (item.str("domain") == "privatedns") return null
             val dnsName = item.str("domain")?.let { domain -> item.str("subdomain")?.let { "$it.$domain" } ?: domain }
@@ -70,7 +73,17 @@ data class Resource(
                 details = Detail.all(item, product.keyFields),
                 hasMetrics = product.metrics,
                 hasLogs = product.logs,
+                unused = unusedReason(item, product.type, now),
             )
+        }
+
+        /** Billed for nothing: a volume or flexible IP attached to nothing, a snapshot older than 90 days. Empty otherwise. */
+        fun unusedReason(item: JsonObject, type: String, now: Instant): String = when (type) {
+            "Block volume" -> if (item.str("status") == "available" && item.arr("references").orEmpty().isEmpty()) "Not attached" else ""
+            "Local volume", "Flexible IP" -> if (item["server"].obj == null) "Not attached" else ""
+            "Block snapshot" -> item.str("created_at")?.let(::parseScalewayDate)
+                ?.let { if (now.epochSecond - it.epochSecond > 90 * 86400L) "Older than 90 days" else "" }.orEmpty()
+            else -> ""
         }
     }
 }
@@ -376,10 +389,12 @@ data class ResourceRow(
     val projectID: String,
     val keyIDs: List<String>,
     val destination: Destination,
+    /** [Resource.unused]. */
+    val unused: String = "",
 ) : Identified {
     companion object {
         fun of(listed: Listed<Resource>) = listed.item.let { r ->
-            ResourceRow(r.id, r.name, r.type, r.status, r.location, r.projectID, listed.keyIDs, Destination.Resource(r.id))
+            ResourceRow(r.id, r.name, r.type, r.status, r.location, r.projectID, listed.keyIDs, Destination.Resource(r.id), r.unused)
         }
 
         fun ofServer(listed: Listed<Server>) = listed.item.let { s ->

@@ -103,6 +103,16 @@ public struct DemoClient: ScalewayClient {
         return functionID == "demo-f2" ? [FunctionCron(name: "every-morning", schedule: "0 6 * * *", status: "ready")] : []
     }
 
+    public func events(region: Region, resourceID: String) async throws -> [AuditEvent] {
+        try await Task.sleep(for: latency)
+        return Demo.events(for: resourceID, now: Date())
+    }
+
+    public func databaseBackups(region: Region, instanceID: String) async throws -> [DatabaseBackup] {
+        try await Task.sleep(for: latency)
+        return Demo.resources.contains { $0.id == instanceID && $0.type == "Managed Database" } ? Demo.backups(now: Date()) : []
+    }
+
     public func call(endpoint: String) async throws -> EndpointResponse {
         try await Task.sleep(for: latency)
         let time = ISO8601DateFormatter().string(from: Date())
@@ -114,17 +124,21 @@ public struct DemoClient: ScalewayClient {
         return LogResult(sources: 1, lines: Demo.logs(for: target.resourceID, end: min(to, Date())).filter { $0.time >= from })
     }
 
-    public func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames {
+    public func metricNames(target: CockpitTarget, from: Date, to: Date) async throws -> MetricNames {
         try await Task.sleep(for: latency)
+        if target.resourceID.hasPrefix("demo-run-") { return MetricNames(sources: 1, names: Demo.runMetricNames) }
         let hasMetrics = Demo.apps.contains { $0.id == target.resourceID }
         return MetricNames(sources: 1, names: hasMetrics ? Demo.metricNames : [])
     }
 
-    public func metric(_ name: String, target: CockpitTarget, minutes: Int) async throws -> [MetricSeries] {
+    public func metric(_ name: String, target: CockpitTarget, from: Date, to: Date) async throws -> [MetricSeries] {
         try await Task.sleep(for: latency)
-        let points = Demo.metric(name, minutes: minutes, now: Date())
-        // The instance count is for the app as a whole; the rest per instance.
-        if name == "instances" { return [MetricSeries(instance: "", points: points)] }
+        let points = Demo.metric(name, from: from, to: min(to, Date()))
+        // The instance count is for the app as a whole, a run is one; the
+        // rest per instance.
+        if name == "instances" || target.resourceID.hasPrefix("demo-run-") {
+            return [MetricSeries(instance: "", points: points)]
+        }
         return [("deployment-7f9c-k2x8p", 1.0), ("deployment-7f9c-q4m1z", 0.7)].map { instance, share in
             MetricSeries(instance: instance, points: points.map { MetricPoint(time: $0.time, value: $0.value * share) })
         }
@@ -174,8 +188,8 @@ public enum Demo {
     ]
 
     /// The fields of a list item like Scaleway's, for the "All fields" list.
-    private static func details(_ json: String) -> [Detail] {
-        Detail.all(in: try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)))
+    private static func details(_ json: String, keyFields: [String] = []) -> [Detail] {
+        Detail.all(in: try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)), keyFields: keyFields)
     }
 
     private static func server(_ server: Server, image: String, disk: Int) -> Server {
@@ -292,6 +306,19 @@ public enum Demo {
              "volume": {"type": "sbs_5k", "size": 10000000000}, "endpoint": {"ip": "51.159.24.120", "port": 18342},
              "backup_schedule": {"frequency": 24, "retention": 7, "disabled": false}, "created_at": "2026-05-20T10:00:00Z"}
             """),
+        // Billed for nothing.
+        resource("Block volume", "fr-par-1", """
+            {"id": "demo-r10", "name": "old-uploads", "status": "available", "zone": "fr-par-1", "project_id": "webshop",
+             "type": "sbs_5k", "size": 100000000000, "references": [], "created_at": "2026-02-03T11:00:00Z"}
+            """),
+        resource("Flexible IP", "fr-par-1", """
+            {"id": "demo-r11", "address": "51.15.10.99", "state": "detached", "zone": "fr-par-1", "project": "webshop",
+             "type": "routed_ipv4", "server": null}
+            """),
+        resource("Block snapshot", "fr-par-1", """
+            {"id": "demo-r12", "name": "before-migration", "status": "available", "zone": "fr-par-1", "project_id": "webshop",
+             "size": 50000000000, "parent_volume": {"name": "uploads"}, "created_at": "2026-03-14T18:20:00Z"}
+            """),
     ]
 
     private static func resource(_ type: String, _ place: String?, _ json: String) -> Resource {
@@ -306,13 +333,13 @@ public enum Demo {
         app("demo-f1", "stripe-webhook", .function, "webshop", 3),
         app("demo-f2", "nightly-report", .function, "tooling", 1),
         ServerlessApp(id: "demo-j1", name: "db-backup", kind: .job, status: "succeeded", region: .frPar,
-                      projectID: "tooling", endpoint: "", minScale: 0, maxScale: 0, schedule: "0 3 * * * (Europe/Paris)",
+                      projectID: "tooling", endpoint: "", minScale: 0, maxScale: 0, cron: "0 3 * * *", timeZone: "Europe/Paris",
                       details: details("""
                           {"image_uri": "rg.fr-par.scw.cloud/tooling/pg-backup:16", "command": "/usr/local/bin/backup.sh",
                            "cpu_limit": 1000, "memory_limit": 1024, "local_storage_capacity": 5000, "job_timeout": "3600s",
                            "cron_schedule": {"schedule": "0 3 * * *", "timezone": "Europe/Paris"},
                            "created_at": "2026-04-02T10:15:00Z", "updated_at": "2026-10-12T08:40:00Z"}
-                          """)),
+                          """, keyFields: ServerlessApp.Kind.job.keyFields)),
     ]
 
     private static func app(_ id: String, _ name: String, _ kind: ServerlessApp.Kind, _ project: String,
@@ -325,8 +352,9 @@ public enum Demo {
                              endpoint: endpoint, minScale: 0, maxScale: maxScale, details: details("""
                                  {\(code), "min_scale": 0, "max_scale": \(maxScale), "privacy": "public",
                                   "timeout": "300s", "http_option": "redirected", "sandbox": "v2",
-                                  "domain_name": "\(endpoint)", "created_at": "2026-03-02T09:30:00Z"}
-                                 """))
+                                  "domain_name": "\(endpoint)", "created_at": "2026-03-02T09:30:00Z",
+                                  "updated_at": "2026-11-27T16:05:00Z"}
+                                 """, keyFields: kind.keyFields))
     }
 
     private static let logLines = [
@@ -341,23 +369,57 @@ public enum Demo {
     ]
 
     static let metricNames = ["cpu_usage_ratio", "http_requests_total", "instances", "memory_usage_bytes"]
+    /// Scaleway's recording rules for job runs.
+    static let runMetricNames = ["serverless_job_run:cpu_usage_seconds_total:rate30s", "serverless_job_run:memory_usage_bytes",
+                                 "serverless_job_run:state_succeeded"]
 
     /// A plausible day of traffic: a slow wave with some wobble.
-    static func metric(_ name: String, minutes: Int, now: Date) -> [MetricPoint] {
+    static func metric(_ name: String, from: Date, to: Date) -> [MetricPoint] {
         let (base, swing): (Double, Double) = switch name {
         case "cpu_usage_ratio": (0.35, 0.2)
         case "http_requests_total": (40, 25)
         case "instances": (2, 1)
+        case _ where name.contains("cpu_usage_seconds"): (0.4, 0.15)
         default: (180_000_000, 60_000_000)
         }
-        let step = Double(metricStep(minutes: minutes))
-        let count = minutes * 60 / Int(step)
+        let seconds = max(0, Int(to.timeIntervalSince(from)))
+        let step = Double(metricStep(seconds: seconds))
+        let count = seconds / Int(step)
         return (0...count).map { i in
-            let time = now.addingTimeInterval(-Double(count - i) * step)
+            let time = to.addingTimeInterval(-Double(count - i) * step)
             let phase = time.timeIntervalSince1970 / 3600
             var value = base + swing * sin(phase / 2) + swing * 0.3 * sin(phase * 7)
             if name == "instances" { value = value.rounded() }
             return MetricPoint(time: time, value: max(0, value))
+        }
+    }
+
+    /// A few days of changes: who started, stopped, deployed or edited it.
+    static func events(for resourceID: String, now: Date) -> [AuditEvent] {
+        func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
+        if servers.contains(where: { $0.id == resourceID }) {
+            return [AuditEvent(time: ago(2), action: "Server action: poweron", who: "alex@example.com", sourceIP: "84.21.40.17"),
+                    AuditEvent(time: ago(14), action: "Server action: poweroff", who: "alex@example.com", sourceIP: "84.21.40.17"),
+                    AuditEvent(time: ago(76), action: "Update server", who: "terraform", sourceIP: "51.158.20.4")]
+        }
+        if apps.contains(where: { $0.id == resourceID && $0.kind != .job }) {
+            let kind = apps.first { $0.id == resourceID }!.kind.rawValue
+            return [AuditEvent(time: ago(3), action: "Deploy \(kind)", who: "github-deploy", sourceIP: "140.82.112.3"),
+                    AuditEvent(time: ago(27), action: "Update \(kind)", who: "sam@example.com", sourceIP: "84.21.40.17"),
+                    AuditEvent(time: ago(28), action: "Delete \(kind)", who: "sam@example.com", sourceIP: "84.21.40.17", denied: true)]
+        }
+        return [AuditEvent(time: ago(50), action: "Update", who: "terraform", sourceIP: "51.158.20.4"),
+                AuditEvent(time: ago(410), action: "Create", who: "terraform", sourceIP: "51.158.20.4")]
+    }
+
+    /// A week of nightly backups.
+    static func backups(now: Date) -> [DatabaseBackup] {
+        let day = 86400.0
+        let night = (now.timeIntervalSince1970 / day).rounded(.down) * day + 3600
+        return (0..<7).map { i in
+            let created = Date(timeIntervalSince1970: night - Double(i) * day)
+            return DatabaseBackup(name: "auto-\(i)", database: "orders", status: "ready", created: created,
+                                  expires: created.addingTimeInterval(7 * day), size: 1_200_000_000 + Int64(i) * 4_000_000)
         }
     }
 
@@ -390,7 +452,8 @@ public enum Demo {
         let json = """
             {"id": "\(id)", "state": "\(state)", \(date("created_at", created))\(date("started_at", started))\(date("terminated_at", terminated))\(duration)
              \(exitCode.map { "\"exit_code\": \($0), " } ?? "")\(error.isEmpty ? "" : "\"error_message\": \"\(error)\", ")
-             "job_definition_id": "\(backupJob)", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh"}
+             "job_definition_id": "\(backupJob)", "cpu_limit": 1000, "memory_limit": 1024, "command": "/usr/local/bin/backup.sh", "attempts": 1,
+             "environment_variables": {"PGHOST": "orders-db.internal", "PGDATABASE": "orders", "BACKUP_BUCKET": "backups"}}
             """
         return JobRun(try! JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8)))!
     }

@@ -32,6 +32,7 @@ struct JobRunsSection: View {
         }
         Section("Runs") {
             if let failure { ProblemBanner(text: failure) }
+            if let summary = runs.flatMap(runSummary) { Text(summary).foregroundStyle(.secondary) }
             if let runs {
                 ForEach(runs) { run in
                     NavigationLink(value: Destination.jobRun(job: job.id, run: run.id)) { JobRunRow(run: run) }
@@ -53,7 +54,9 @@ struct JobRunsSection: View {
     private func load() async {
         let job = listed.item
         do {
-            runs = try await model.withKeys(listed.keyIDs) { try await $0.jobRuns(region: job.region, jobID: job.id) }
+            let runs = try await model.withKeys(listed.keyIDs) { try await $0.jobRuns(region: job.region, jobID: job.id) }
+            model.remember(runs)
+            self.runs = runs
             failure = nil
         } catch {
             failure = error.localizedDescription
@@ -105,15 +108,14 @@ extension JobRun {
     }
 }
 
-/// One run: how it went, its logs from Cockpit, and Stop while it is going.
+/// One run, as the console's run information shows it, with its logs and
+/// metrics, and Stop while it is going.
 struct JobRunView: View {
     @Environment(AppModel.self) private var model
     var jobID: String
     var runID: String
     @State private var run: JobRun?
-    @State private var logs: LogResult?
     @State private var failure: String?
-    @State private var logFailure: String?
     @State private var confirmingStop = false
     @State private var stopping = false
 
@@ -150,6 +152,20 @@ struct JobRunView: View {
                     if !run.error.isEmpty {
                         LabeledContent("Error") { Text(run.error).textSelection(.enabled).multilineTextAlignment(.trailing) }
                     }
+                    if let attempts = run.attempts { LabeledContent("Attempts", value: String(attempts)) }
+                    if let cpu = run.cpuLimit { LabeledContent("mVCPU", value: String(cpu)) }
+                    if let memory = run.memoryLimit { LabeledContent("Memory", value: "\(memory) MB") }
+                    if !run.command.isEmpty {
+                        LabeledContent("Command") {
+                            Text(run.command).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    LabeledContent("ID") { Text(run.id).textSelection(.enabled) }
+                }
+                Section {
+                    NavigationLink("Metrics", value: Destination.metrics(.jobRun, ControlRoomKit.runID(job: jobID, run: runID)))
+                    NavigationLink("Logs", value: Destination.logs(.jobRun, ControlRoomKit.runID(job: jobID, run: runID)))
                 }
                 if run.isActive {
                     Section {
@@ -162,11 +178,13 @@ struct JobRunView: View {
                         .disabled(stopping)
                     }
                 }
-                Section("Logs") {
-                    if let logFailure { ProblemBanner(text: logFailure) }
-                    ForEach(Array((logs?.lines ?? []).enumerated()), id: \.offset) { _, line in LogLineRow(line: line) }
-                    if logs?.lines.isEmpty == true {
-                        Text(run.isActive ? "No logs yet." : "No logs for this run in Cockpit.").foregroundStyle(.secondary)
+                if !run.environment.isEmpty {
+                    Section("Environment variables") {
+                        ForEach(run.environment, id: \.name) { variable in
+                            LabeledContent(variable.name) {
+                                Text(variable.value).textSelection(.enabled).multilineTextAlignment(.trailing)
+                            }
+                        }
                     }
                 }
                 AllFieldsSection(details: run.details)
@@ -192,18 +210,9 @@ struct JobRunView: View {
         let runID = self.runID
         do {
             let run = try await model.withKeys(listed.keyIDs) { try await $0.jobRun(region: job.region, id: runID) }
+            model.remember([run])
             self.run = run
             failure = nil
-            let target = run.cockpitTarget(of: job)
-            let window = run.logWindow()
-            do {
-                logs = try await model.withKeys(listed.keyIDs) {
-                    try await $0.logs(target: target, from: window.from, to: window.to, levels: [])
-                }
-                logFailure = nil
-            } catch {
-                logFailure = cockpitFailure(error)
-            }
         } catch {
             failure = error.localizedDescription
         }

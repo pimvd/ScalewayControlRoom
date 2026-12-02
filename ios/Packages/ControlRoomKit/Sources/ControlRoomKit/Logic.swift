@@ -167,13 +167,17 @@ public func metricQuery(_ name: String, selector: String, step: Int = 15) -> Str
 /// Metrics worth a chart: `_info` metrics, and Scaleway's serverless
 /// `_status`, carry their meaning in labels and are always 1.
 public func isChartable(_ name: String) -> Bool {
-    !name.hasSuffix("_info") && !(name.hasPrefix("serverless_") && name.hasSuffix("_status"))
+    !name.hasSuffix("_info") && !(name.hasPrefix("serverless_") && name.hasSuffix("_status")) && !name.contains(":state_")
 }
 
 /// A readable title: "serverless_container_cpu_usage_ratio" → "CPU usage".
 /// The value already shows the unit, so "bytes" goes where enough is left.
+/// A recording rule ("serverless_job_run:memory_usage_bytes",
+/// "…:cpu_usage_seconds_total:rate30s") is titled by its middle part.
 public func metricTitle(_ name: String) -> String {
-    var words = name.replacing(#/^serverless_(container|function|job)_/#, with: "").split(separator: "_").map(String.init)
+    let parts = name.split(separator: ":")
+    let metric = parts.count > 1 ? String(parts[1]) : name
+    var words = metric.replacing(#/^serverless_(container|function|job)_/#, with: "").split(separator: "_").map(String.init)
     if words.count > 1, ["total", "ratio"].contains(words.last) { words.removeLast() }
     if words.count > 2, words.last == "bytes" { words.removeLast() }
     let title = words.map { ["cpu", "http"].contains($0) ? $0.uppercased() : $0 }.joined(separator: " ")
@@ -212,14 +216,61 @@ public func logQuery(selector: String, levels: Set<LogLevel>) -> String {
     return selector + " |~ `(?i)\\b(" + words.joined(separator: "|") + ")\\b`"
 }
 
-/// About a hundred points over the period, never closer than 15 seconds.
-public func metricStep(minutes: Int) -> Int {
-    max(15, minutes * 60 / 100)
+/// About a hundred points over a period of `seconds`, never closer than 15 seconds.
+public func metricStep(seconds: Int) -> Int {
+    max(15, seconds / 100)
+}
+
+/// The period of a logs or metrics screen: the last `minutes` up to now, or
+/// custom dates (`minutes == Period.custom`).
+public struct Period: Hashable, Sendable {
+    public static let custom = 0
+    /// From 15 minutes to 30 days. What a long period shows depends on how
+    /// long Cockpit keeps the data.
+    public static let presets = [(label: "15m", minutes: 15), (label: "1h", minutes: 60), (label: "24h", minutes: 1440),
+                                 (label: "7d", minutes: 10080), (label: "30d", minutes: 43200)]
+
+    public var minutes: Int
+    /// The custom dates.
+    public var from: Date
+    public var to: Date
+
+    public init(minutes: Int = 60, now: Date = Date()) {
+        self.minutes = minutes
+        from = now.addingTimeInterval(-Double(minutes) * 60)
+        to = now
+    }
+
+    public init(from: Date, to: Date) {
+        minutes = Period.custom
+        self.from = from
+        self.to = to
+    }
+
+    public var isCustom: Bool { minutes == Period.custom }
+
+    /// What to ask Cockpit for: the custom dates, or the last `minutes`.
+    public func window(now: Date = Date()) -> (from: Date, to: Date) {
+        isCustom ? (from, to) : (now.addingTimeInterval(-Double(minutes) * 60), now)
+    }
+
+    /// Beyond a day, a time alone does not say which day.
+    public var spansDays: Bool {
+        let window = window()
+        return window.to.timeIntervalSince(window.from) > 86400
+    }
+
+    /// Picks a preset or custom; custom dates start as the period they replace.
+    public mutating func select(_ minutes: Int, now: Date = Date()) {
+        if minutes == Period.custom && !isCustom { (from, to) = window(now: now) }
+        self.minutes = minutes
+    }
 }
 
 /// A value in the unit its name suggests, per second for counters.
 public func formatMetric(_ value: Double, name: String) -> String {
-    let perSecond = isCounter(name) ? "/s" : ""
+    // A counter is shown as its rate; a recording rule may be a rate already.
+    let perSecond = isCounter(name) || name.contains(":rate") ? "/s" : ""
     if value == 0 { return "0" + perSecond }
     if isInstanceCount(name) { return String(format: "%.0f", value) }
     if name.contains("bytes") {
@@ -238,6 +289,88 @@ public func formatMetric(_ value: Double, name: String) -> String {
     if name.contains("percent") { return String(format: "%.1f%%", value) }
     let digits = abs(value) >= 100 ? 0 : abs(value) >= 1 ? 1 : 3
     return String(format: "%.\(digits)f", value) + perSecond
+}
+
+/// An Audit Trail method as people read it: "UpdateContainer" → "Update
+/// container"; an instance action says which ("Server action: poweroff").
+public func auditAction(_ method: String, body: [String: JSONValue] = [:]) -> String {
+    var words: [String] = []
+    for character in method {
+        if character.isUppercase || words.isEmpty { words.append(String(character)) } else { words[words.count - 1].append(character) }
+    }
+    let text = words.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }.joined(separator: " ")
+    if let action = body["action"]?.string { return "\(text): \(action)" }
+    return text
+}
+
+/// The next time a 5-field cron schedule fires after `after`, in `timeZone`
+/// (IANA; UTC when unknown). Supports `*`, lists, ranges and steps; as in
+/// Vixie cron, when both day fields are restricted either may match. Nil
+/// when it cannot be read or does not fire within a year.
+public func nextRun(cron: String, timeZone: String, after: Date) -> Date? {
+    let fields = cron.split(separator: " ").map(String.init)
+    let ranges = [0...59, 0...23, 1...31, 1...12, 0...7]
+    guard fields.count == 5 else { return nil }
+    var sets: [Set<Int>] = []
+    for (field, range) in zip(fields, ranges) {
+        guard let set = cronValues(field, range) else { return nil }
+        sets.append(set)
+    }
+    let (minutes, hours, days, months) = (sets[0], sets[1], sets[2], sets[3])
+    let weekdays = Set(sets[4].map { $0 % 7 })  // 7 is Sunday too
+    let anyDay = fields[2] == "*", anyWeekday = fields[4] == "*"
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: timeZone) ?? TimeZone(identifier: "UTC")!
+    // From the next whole minute, a day at a time until the day matches,
+    // then the first matching hour and minute in it.
+    var day = calendar.startOfDay(for: after)
+    for _ in 0..<366 {
+        let parts = calendar.dateComponents([.day, .month, .weekday], from: day)
+        let dayMatches = days.contains(parts.day!), weekdayMatches = weekdays.contains(parts.weekday! - 1)
+        let matches = anyDay && anyWeekday ? true
+            : anyDay ? weekdayMatches : anyWeekday ? dayMatches : dayMatches || weekdayMatches
+        if months.contains(parts.month!) && matches {
+            for hour in hours.sorted() {
+                for minute in minutes.sorted() {
+                    if let time = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day), time > after {
+                        return time
+                    }
+                }
+            }
+        }
+        guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { return nil }
+        day = next
+    }
+    return nil
+}
+
+private func cronValues(_ field: String, _ range: ClosedRange<Int>) -> Set<Int>? {
+    var values = Set<Int>()
+    for part in field.split(separator: ",") {
+        let pieces = part.split(separator: "/")
+        guard pieces.count <= 2, let step = pieces.count == 2 ? Int(pieces[1]) : 1, step > 0 else { return nil }
+        var low = range.lowerBound, high = range.upperBound
+        if pieces[0] != "*" {
+            let bounds = pieces[0].split(separator: "-").compactMap { Int($0) }
+            guard bounds.count == pieces[0].split(separator: "-").count, (1...2).contains(bounds.count) else { return nil }
+            low = bounds[0]
+            high = bounds.count == 2 ? bounds[1] : (pieces.count == 2 ? range.upperBound : bounds[0])
+        }
+        guard range.contains(low), range.contains(high), low <= high else { return nil }
+        values.formUnion(stride(from: low, through: high, by: step))
+    }
+    return values
+}
+
+/// "18 of 20 succeeded · typically 4 min 12 s": how a job's latest runs went.
+public func runSummary(_ runs: [JobRun]) -> String? {
+    let finished = runs.filter { !$0.isActive }
+    guard !finished.isEmpty else { return nil }
+    let succeeded = finished.filter { $0.state == "succeeded" }
+    var text = "\(succeeded.count) of \(finished.count) succeeded"
+    let durations = succeeded.compactMap { $0.duration() }.sorted()
+    if !durations.isEmpty { text += " · typically " + formatDuration(durations[durations.count / 2]) }
+    return text
 }
 
 /// A run's length: "45 s", "4 min 12 s", "1 h 5 min".

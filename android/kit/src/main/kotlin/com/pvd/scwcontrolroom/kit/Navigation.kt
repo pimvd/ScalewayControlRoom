@@ -5,14 +5,20 @@ import java.net.URLDecoder
 
 enum class AppTab { INSTANCES, SERVERLESS, OTHER, COSTS, SETTINGS }
 
-/** Which kind of resource a logs or metrics screen is for. */
+/** Which kind of resource a logs or metrics screen is for. A job run's ID is "<job ID>/<run ID>" ([runID]). */
 enum class LogKind(val id: String) {
-    INSTANCE("instance"), SERVERLESS("serverless"), RESOURCE("resource");
+    INSTANCE("instance"), SERVERLESS("serverless"), RESOURCE("resource"), JOB_RUN("jobRun");
 
     companion object {
         fun of(id: String): LogKind? = entries.firstOrNull { it.id == id }
     }
 }
+
+/** The logs and metrics ID of a job run. */
+fun runID(job: String, run: String) = "$job/$run"
+
+/** The job and run of a job run's logs and metrics ID. */
+fun jobAndRun(id: String): Pair<String, String> = id.split("/", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
 
 /** Screens pushed onto a tab's back stack. */
 sealed interface Destination {
@@ -24,6 +30,8 @@ sealed interface Destination {
     data class Metric(val kind: LogKind, val id: String, val name: String) : Destination
     /** A run of a serverless job. */
     data class JobRun(val job: String, val run: String) : Destination
+    /** What was done to a resource, from Audit Trail. */
+    data class Activity(val kind: LogKind, val id: String) : Destination
 }
 
 /**
@@ -52,18 +60,22 @@ fun screenshotDestination(route: String): Pair<AppTab, List<Destination>> {
         "other" -> AppTab.OTHER to emptyList()
         "costs" -> AppTab.COSTS to emptyList()
         "settings" -> AppTab.SETTINGS to emptyList()
-        "logs", "metrics", "metric" -> {
+        "logs", "metrics", "metric", "activity" -> {
             val id = query["id"].orEmpty()
             val kind = LogKind.of(query["kind"].orEmpty()) ?: LogKind.INSTANCE
             val screen = when (parts[0]) {
                 "logs" -> listOf(Destination.Logs(kind, id))
                 "metrics" -> listOf(Destination.Metrics(kind, id))
+                "activity" -> listOf(Destination.Activity(kind, id))
                 else -> listOf(Destination.Metrics(kind, id), Destination.Metric(kind, id, query["name"].orEmpty()))
             }
             when (kind) {
                 LogKind.INSTANCE -> AppTab.INSTANCES to listOf(Destination.Instance(id)) + screen
                 LogKind.SERVERLESS -> AppTab.SERVERLESS to listOf(Destination.Serverless(id)) + screen
                 LogKind.RESOURCE -> AppTab.OTHER to listOf(Destination.Resource(id)) + screen
+                LogKind.JOB_RUN -> jobAndRun(id).let { (job, run) ->
+                    AppTab.SERVERLESS to listOf(Destination.Serverless(job), Destination.JobRun(job, run)) + screen
+                }
             }
         }
         else -> AppTab.INSTANCES to emptyList()

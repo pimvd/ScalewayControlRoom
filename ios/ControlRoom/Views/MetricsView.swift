@@ -10,7 +10,8 @@ struct MetricsView: View {
     @Environment(ProStore.self) private var pro
     var kind: LogKind
     var id: String
-    @State private var minutes = 60
+    /// Set when the screen appears: a job run's own window, else the last hour.
+    @State private var period: Period?
     @State private var result: MetricNames?
     @State private var failure: String?
     /// Bumped by pull to refresh, so every chart reloads.
@@ -26,12 +27,14 @@ struct MetricsView: View {
                 ContentUnavailableView("This resource is no longer listed.", systemImage: "chart.xyaxis.line")
             } else {
                 List {
-                    PeriodPicker(minutes: $minutes)
+                    PeriodPicker(period: Binding(get: { period ?? Period() }, set: { period = $0 }))
                     if let failure { ProblemBanner(text: failure) }
                     if result == nil && failure == nil { ProgressView() }
-                    ForEach((result?.names ?? []).filter(isChartable), id: \.self) { name in
-                        NavigationLink(value: Destination.metric(kind, id, name: name)) {
-                            MetricCard(kind: kind, id: id, name: name, minutes: minutes, reloads: reloads)
+                    if let period {
+                        ForEach((result?.names ?? []).filter(isChartable), id: \.self) { name in
+                            NavigationLink(value: Destination.metric(kind, id, name: name)) {
+                                MetricCard(kind: kind, id: id, name: name, period: period, reloads: reloads)
+                            }
                         }
                     }
                     if let result, result.names.isEmpty {
@@ -53,16 +56,17 @@ struct MetricsView: View {
         }
         .navigationTitle("Metrics")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(minutes)-\(resource != nil)") { await load() }
+        .onAppear { if period == nil { period = model.startPeriod(kind, id) } }
+        .task(id: "\(String(describing: period))-\(resource != nil)") { await load() }
     }
 
     private func load() async {
-        guard let resource else { return }
+        guard let resource, let period else { return }
         let target = resource.target
-        let minutes = self.minutes
+        let (from, to) = period.window()
         failure = nil
         do {
-            result = try await model.withKeys(resource.keyIDs) { try await $0.metricNames(target: target, minutes: minutes) }
+            result = try await model.withKeys(resource.keyIDs) { try await $0.metricNames(target: target, from: from, to: to) }
         } catch {
             failure = cockpitFailure(error)
         }
@@ -71,10 +75,11 @@ struct MetricsView: View {
 
 /// Loads one metric's series per instance.
 @MainActor
-private func loadSeries(_ model: AppModel, kind: LogKind, id: String, name: String, minutes: Int) async throws -> [MetricSeries] {
+private func loadSeries(_ model: AppModel, kind: LogKind, id: String, name: String, period: Period) async throws -> [MetricSeries] {
     guard let resource = model.cockpitResource(kind, id) else { return [] }
     let target = resource.target
-    return try await model.withKeys(resource.keyIDs) { try await $0.metric(name, target: target, minutes: minutes) }
+    let (from, to) = period.window()
+    return try await model.withKeys(resource.keyIDs) { try await $0.metric(name, target: target, from: from, to: to) }
 }
 
 /// The newest value of any instance.
@@ -88,7 +93,7 @@ private struct MetricCard: View {
     var kind: LogKind
     var id: String
     var name: String
-    var minutes: Int
+    var period: Period
     var reloads: Int
     @State private var series: [MetricSeries]?
     @State private var failure: String?
@@ -115,10 +120,10 @@ private struct MetricCard: View {
             }
         }
         .padding(.vertical, 4)
-        .task(id: "\(minutes)-\(reloads)") {
+        .task(id: "\(period)-\(reloads)") {
             failure = nil
             do {
-                series = try await loadSeries(model, kind: kind, id: id, name: name, minutes: minutes)
+                series = try await loadSeries(model, kind: kind, id: id, name: name, period: period)
             } catch {
                 failure = cockpitFailure(error)
             }
@@ -169,13 +174,13 @@ struct MetricChartView: View {
     var kind: LogKind
     var id: String
     var name: String
-    @State private var minutes = 60
+    @State private var period: Period?
     @State private var series: [MetricSeries]?
     @State private var failure: String?
 
     var body: some View {
         List {
-            PeriodPicker(minutes: $minutes)
+            PeriodPicker(period: Binding(get: { period ?? Period() }, set: { period = $0 }))
             if let failure { ProblemBanner(text: failure) }
             if let series {
                 if let last = latest(series) {
@@ -200,13 +205,15 @@ struct MetricChartView: View {
         .navigationTitle(metricTitle(name))
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
-        .task(id: minutes) { await load() }
+        .onAppear { if period == nil { period = model.startPeriod(kind, id) } }
+        .task(id: period) { await load() }
     }
 
     private func load() async {
+        guard let period else { return }
         failure = nil
         do {
-            series = try await loadSeries(model, kind: kind, id: id, name: name, minutes: minutes)
+            series = try await loadSeries(model, kind: kind, id: id, name: name, period: period)
         } catch {
             failure = cockpitFailure(error)
         }

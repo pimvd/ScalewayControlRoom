@@ -26,6 +26,8 @@ public struct ScalewayAPI: ScalewayClient {
     static let logLimit = 200
     static let invoiceCount = 12
     static let runCount = 20
+    static let eventCount = 50
+    static let backupCount = 10
     /// How much of a function's answer the app shows.
     static let bodyLimit = 4000
 
@@ -106,7 +108,8 @@ public struct ScalewayAPI: ScalewayClient {
     /// included, so the fields are read from the same page a second time.
     private func detailedPages<T: Decodable>(_ path: String, _ query: [String: String],
                                              _ field: KeyPath<ListResponse<T>, [T]?>, _ name: String,
-                                             pageSizeName: String = "page_size") async throws -> [(T, [Detail])] {
+                                             pageSizeName: String = "page_size",
+                                             keyFields: [String] = []) async throws -> [(T, [Detail])] {
         try await allPages { page in
             var query = query
             query[pageSizeName] = String(Self.pageSize)
@@ -115,7 +118,7 @@ public struct ScalewayAPI: ScalewayClient {
             let items = try Self.decoder.decode(ListResponse<T>.self, from: body)[keyPath: field] ?? []
             let raw = try JSONDecoder().decode([String: JSONValue].self, from: body)[name]?.array ?? []
             return items.enumerated().map { index, item in
-                (item, raw.indices.contains(index) ? Detail.all(in: raw[index].object ?? [:]) : [])
+                (item, raw.indices.contains(index) ? Detail.all(in: raw[index].object ?? [:], keyFields: keyFields) : [])
             }
         }
     }
@@ -219,17 +222,19 @@ public struct ScalewayAPI: ScalewayClient {
         let namespaces: [APINamespace] = try await pages("\(path)/namespaces", organization, \.namespaces)
         var apps: [(APIServerless, [Detail])] = []
         if kind == .container {
-            apps = try await detailedPages("\(path)/containers", organization, \.containers, "containers")
+            apps = try await detailedPages("\(path)/containers", organization, \.containers, "containers", keyFields: kind.keyFields)
         } else {
             for namespace in namespaces {
-                apps += try await detailedPages("\(path)/functions", ["namespace_id": namespace.id], \.functions, "functions")
+                apps += try await detailedPages("\(path)/functions", ["namespace_id": namespace.id], \.functions, "functions",
+                                                keyFields: kind.keyFields)
             }
         }
         let projectOf = Dictionary(namespaces.map { ($0.id, $0.projectId) }, uniquingKeysWith: { first, _ in first })
         return apps.map { a, details in
             ServerlessApp(id: a.id, name: a.name, kind: kind, status: a.status, region: region,
                           projectID: projectOf[a.namespaceId] ?? "", endpoint: a.publicEndpoint ?? a.domainName ?? "",
-                          minScale: a.minScale ?? 0, maxScale: a.maxScale ?? 0, details: details)
+                          minScale: a.minScale ?? 0, maxScale: a.maxScale ?? 0,
+                          error: a.status == "error" ? a.errorMessage ?? "" : "", details: details)
         }
     }
 
@@ -238,16 +243,17 @@ public struct ScalewayAPI: ScalewayClient {
     private func serverlessJobs(_ region: Region) async throws -> [ServerlessApp] {
         let path = "serverless-jobs/v1alpha1/regions/\(region.rawValue)"
         let jobs: [(APIJobDefinition, [Detail])] = try await detailedPages(
-            "\(path)/job-definitions", ["organization_id": key.organizationID], \.jobDefinitions, "job_definitions")
+            "\(path)/job-definitions", ["organization_id": key.organizationID], \.jobDefinitions, "job_definitions",
+            keyFields: ServerlessApp.Kind.job.keyFields)
         var apps: [ServerlessApp] = []
         for (job, details) in jobs {
             let runs: ListResponse<APIJobRun> = try await send(url("\(path)/job-runs", [
                 "job_definition_id": job.id, "order_by": "created_at_desc", "page_size": "1",
             ]))
-            let schedule = job.cronSchedule.map { "\($0.schedule) (\($0.timezone))" } ?? ""
             apps.append(ServerlessApp(id: job.id, name: job.name, kind: .job, status: runs.jobRuns?.first?.state ?? "not run yet",
                                       region: region, projectID: job.projectId, endpoint: "", minScale: 0, maxScale: 0,
-                                      schedule: schedule, details: details))
+                                      cron: job.cronSchedule?.schedule ?? "", timeZone: job.cronSchedule?.timezone ?? "",
+                                      details: details))
         }
         return apps
     }
@@ -279,6 +285,50 @@ public struct ScalewayAPI: ScalewayClient {
         let crons: [APICron] = try await pages("functions/v1beta1/regions/\(region.rawValue)/crons",
                                                ["function_id": functionID], \.crons)
         return crons.map { FunctionCron(name: $0.name ?? "", schedule: $0.schedule, status: $0.status ?? "") }
+    }
+
+    public func events(region: Region, resourceID: String) async throws -> [AuditEvent] {
+        let format = ISO8601DateFormatter()
+        let response: [String: JSONValue] = try await send(url("audit-trail/v1alpha1/regions/\(region.rawValue)/events", [
+            "organization_id": key.organizationID, "resource_id": resourceID, "order_by": "recorded_at_desc",
+            "recorded_after": format.string(from: Date().addingTimeInterval(-30 * 86400)), "page_size": String(Self.eventCount),
+        ]), decoder: JSONDecoder())
+        let items = (response["events"]?.array ?? []).compactMap(\.object)
+        // Who: a user's email or an application's name, where the key may read IAM.
+        var names: [String: String] = [:]
+        for id in Set(items.compactMap { $0["principal"]?.object?["id"]?.string }) {
+            names[id] = await principalName(id)
+        }
+        return items.compactMap { item in
+            guard let time = item["recorded_at"]?.string.flatMap(parseScalewayDate) else { return nil }
+            let principal = item["principal"]?.object?["id"]?.string ?? ""
+            return AuditEvent(time: time,
+                              action: auditAction(item["method_name"]?.string ?? "", body: item["request_body"]?.object ?? [:]),
+                              who: names[principal] ?? (principal.isEmpty ? "Scaleway" : principal),
+                              sourceIP: item["source_ip"]?.string ?? "",
+                              denied: item["status_code"]?.number == 403)
+        }
+    }
+
+    private func principalName(_ id: String) async -> String? {
+        if let user: [String: JSONValue] = try? await send(url("iam/v1alpha1/users/\(id)"), decoder: JSONDecoder()) {
+            return user["email"]?.string ?? user["username"]?.string
+        }
+        let application: [String: JSONValue]? = try? await send(url("iam/v1alpha1/applications/\(id)"), decoder: JSONDecoder())
+        return application?["name"]?.string
+    }
+
+    public func databaseBackups(region: Region, instanceID: String) async throws -> [DatabaseBackup] {
+        let response: [String: JSONValue] = try await send(url("rdb/v1/regions/\(region.rawValue)/backups", [
+            "instance_id": instanceID, "order_by": "created_at_desc", "page_size": String(Self.backupCount),
+        ]), decoder: JSONDecoder())
+        return (response["database_backups"]?.array ?? []).compactMap(\.object).map { b in
+            DatabaseBackup(name: b["name"]?.string ?? "", database: b["database_name"]?.string ?? "",
+                           status: b["status"]?.string ?? "",
+                           created: b["created_at"]?.string.flatMap(parseScalewayDate),
+                           expires: b["expires_at"]?.string.flatMap(parseScalewayDate),
+                           size: b["size"]?.number.map { Int64($0) })
+        }
     }
 
     public func call(endpoint: String) async throws -> EndpointResponse {
@@ -343,27 +393,27 @@ public struct ScalewayAPI: ScalewayClient {
 
     // Metrics data sources speak the Prometheus HTTP API under /prometheus.
 
-    public func metricNames(target: CockpitTarget, minutes: Int) async throws -> MetricNames {
+    public func metricNames(target: CockpitTarget, from: Date, to: Date) async throws -> MetricNames {
         let sources = try await dataSources(target, type: "metrics")
-        let now = Int(Date().timeIntervalSince1970)
         var names = Set<String>()
         for base in sources {
             let response: PrometheusNames = try await send(url("prometheus/api/v1/label/__name__/values", [
                 "match[]": target.selector,
-                "start": String(now - minutes * 60), "end": String(now),
+                "start": String(Int(from.timeIntervalSince1970)), "end": String(Int(to.timeIntervalSince1970)),
             ], base: base))
             names.formUnion(response.data)
         }
         return MetricNames(sources: sources.count, names: names.sorted())
     }
 
-    public func metric(_ name: String, target: CockpitTarget, minutes: Int) async throws -> [MetricSeries] {
-        let now = Int(Date().timeIntervalSince1970)
+    public func metric(_ name: String, target: CockpitTarget, from: Date, to: Date) async throws -> [MetricSeries] {
+        let start = Int(from.timeIntervalSince1970), end = Int(to.timeIntervalSince1970)
+        let step = metricStep(seconds: end - start)
         for base in try await dataSources(target, type: "metrics") {
             let response: PrometheusMatrix = try await send(url("prometheus/api/v1/query_range", [
-                "query": metricQuery(name, selector: target.selector, step: metricStep(minutes: minutes)),
-                "start": String(now - minutes * 60), "end": String(now),
-                "step": String(metricStep(minutes: minutes)),
+                "query": metricQuery(name, selector: target.selector, step: step),
+                "start": String(start), "end": String(end),
+                "step": String(step),
             ], base: base))
             // The first source with data is the one that has the metric.
             let series = response.data.result.filter { !$0.values.isEmpty }.map { s in
@@ -537,6 +587,7 @@ struct APIServerless: Decodable {
     var maxScale: Int?
     var publicEndpoint: String?  // containers
     var domainName: String?  // functions
+    var errorMessage: String?
 }
 
 struct APIDataSource: Decodable {

@@ -51,10 +51,17 @@ class ScreenshotTest {
     )
 
     /** Screens that are not store pictures, opened the same way. */
-    @Test fun runsOfTheDemo() {
+    @Test fun moreOfTheDemo() {
         for ((route, expected) in listOf(
             "/serverless/demo-j1" to "Run now",
-            "/jobrun?job=demo-j1&id=demo-run-3" to "pg_dump: error",
+            "/jobrun?job=demo-j1&id=demo-run-3" to "PGDATABASE",
+            "/logs?kind=jobRun&id=demo-j1/demo-run-3" to "pg_dump: error",
+            "/metrics?kind=jobRun&id=demo-j1/demo-run-3" to "Memory usage",
+            "/serverless/demo-j1" to "Next run",
+            "/serverless/demo-c1" to "Registry image",
+            "/activity?kind=instance&id=demo-1" to "Server action: poweron",
+            "/other" to "still billed",
+            "/costs" to "Paid for, not used",
             "/serverless/demo-f2" to "every-morning",
         )) {
             open(route) { compose.onAllNodesWithText(expected, substring = true).onFirst().assertExists() }

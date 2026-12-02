@@ -76,6 +76,8 @@ class ScalewayApi(
         const val LOG_LIMIT = 200
         const val INVOICE_COUNT = 12
         const val RUN_COUNT = 20
+        const val EVENT_COUNT = 50
+        const val BACKUP_COUNT = 10
         /** How much of a function's answer the app shows. */
         const val BODY_LIMIT = 4000
 
@@ -275,7 +277,9 @@ class ScalewayApi(
                 id = a.str("id").orEmpty(), name = a.str("name").orEmpty(), kind = kind, status = a.str("status").orEmpty(),
                 region = region, projectID = projectOf[a.str("namespace_id")].orEmpty(),
                 endpoint = a.str("public_endpoint") ?: a.str("domain_name") ?: "",
-                minScale = a.int("min_scale") ?: 0, maxScale = a.int("max_scale") ?: 0, details = Detail.all(a),
+                minScale = a.int("min_scale") ?: 0, maxScale = a.int("max_scale") ?: 0,
+                error = if (a.str("status") == "error") a.str("error_message").orEmpty() else "",
+                details = Detail.all(a, kind.keyFields),
             )
         }
     }
@@ -292,12 +296,12 @@ class ScalewayApi(
                 "job_definition_id" to job.str("id").orEmpty(), "order_by" to "created_at_desc", "page_size" to "1",
             ))).obj?.objects("job_runs").orEmpty()
             val cron = job["cron_schedule"].obj
-            val schedule = cron?.let { "${it.str("schedule").orEmpty()} (${it.str("timezone").orEmpty()})" } ?: ""
             ServerlessApp(
                 id = job.str("id").orEmpty(), name = job.str("name").orEmpty(), kind = ServerlessApp.Kind.JOB,
                 status = runs.firstOrNull()?.str("state") ?: "not run yet", region = region,
-                projectID = job.str("project_id").orEmpty(), endpoint = "", minScale = 0, maxScale = 0, schedule = schedule,
-                details = Detail.all(job),
+                projectID = job.str("project_id").orEmpty(), endpoint = "", minScale = 0, maxScale = 0,
+                cron = cron?.str("schedule").orEmpty(), timeZone = cron?.str("timezone").orEmpty(),
+                details = Detail.all(job, ServerlessApp.Kind.JOB.keyFields),
             )
         }
     }
@@ -324,6 +328,43 @@ class ScalewayApi(
     override suspend fun functionCrons(region: Region, functionID: String): List<FunctionCron> =
         pages("functions/v1beta1/regions/${region.id}/crons", mapOf("function_id" to functionID), "crons").map {
             FunctionCron(it.str("name").orEmpty(), it.str("schedule").orEmpty(), it.str("status").orEmpty())
+        }
+
+    override suspend fun events(region: Region, resourceID: String): List<AuditEvent> {
+        val items = send(url("audit-trail/v1alpha1/regions/${region.id}/events", mapOf(
+            "organization_id" to key.organizationID, "resource_id" to resourceID, "order_by" to "recorded_at_desc",
+            "recorded_after" to Instant.now().minusSeconds(30 * 86400L).truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString(),
+            "page_size" to EVENT_COUNT.toString(),
+        ))).obj?.objects("events").orEmpty()
+        // Who: a user's email or an application's name, where the key may read IAM.
+        val names = items.mapNotNull { it["principal"].obj?.str("id") }.toSet().associateWith { principalName(it) }
+        return items.mapNotNull { item ->
+            val time = item.str("recorded_at")?.let(::parseScalewayDate) ?: return@mapNotNull null
+            val principal = item["principal"].obj?.str("id").orEmpty()
+            AuditEvent(
+                time = time,
+                action = auditAction(item.str("method_name").orEmpty(), item["request_body"].obj?.str("action")),
+                who = names[principal] ?: principal.ifEmpty { "Scaleway" },
+                sourceIP = item.str("source_ip").orEmpty(),
+                denied = item.num("status_code") == 403.0,
+            )
+        }
+    }
+
+    private suspend fun principalName(id: String): String? {
+        runCatching { send(url("iam/v1alpha1/users/$id")).obj }.getOrNull()?.let { return it.str("email") ?: it.str("username") }
+        return runCatching { send(url("iam/v1alpha1/applications/$id")).obj?.str("name") }.getOrNull()
+    }
+
+    override suspend fun databaseBackups(region: Region, instanceID: String): List<DatabaseBackup> =
+        send(url("rdb/v1/regions/${region.id}/backups", mapOf(
+            "instance_id" to instanceID, "order_by" to "created_at_desc", "page_size" to BACKUP_COUNT.toString(),
+        ))).obj?.objects("database_backups").orEmpty().map { b ->
+            DatabaseBackup(
+                name = b.str("name").orEmpty(), database = b.str("database_name").orEmpty(), status = b.str("status").orEmpty(),
+                created = b.str("created_at")?.let(::parseScalewayDate), expires = b.str("expires_at")?.let(::parseScalewayDate),
+                size = b.num("size")?.toLong(),
+            )
         }
 
     override suspend fun call(endpoint: String): EndpointResponse {
@@ -379,26 +420,25 @@ class ScalewayApi(
 
     // Metrics data sources speak the Prometheus HTTP API under /prometheus.
 
-    override suspend fun metricNames(target: CockpitTarget, minutes: Int): MetricNames {
+    override suspend fun metricNames(target: CockpitTarget, from: Instant, to: Instant): MetricNames {
         val sources = dataSources(target, "metrics")
-        val now = System.currentTimeMillis() / 1000
         val names = sortedSetOf<String>()
         for (base in sources) {
             val response = send(url("prometheus/api/v1/label/__name__/values", mapOf(
-                "match[]" to target.selector, "start" to "${now - minutes * 60}", "end" to "$now",
+                "match[]" to target.selector, "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
             ), base))
             names += response.obj?.arr("data").orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
         }
         return MetricNames(sources.size, names.toList())
     }
 
-    override suspend fun metric(name: String, target: CockpitTarget, minutes: Int): List<MetricSeries> {
-        val now = System.currentTimeMillis() / 1000
+    override suspend fun metric(name: String, target: CockpitTarget, from: Instant, to: Instant): List<MetricSeries> {
+        val step = metricStep(to.epochSecond - from.epochSecond)
         for (base in dataSources(target, "metrics")) {
             val response = send(url("prometheus/api/v1/query_range", mapOf(
-                "query" to metricQuery(name, target.selector, metricStep(minutes)),
-                "start" to "${now - minutes * 60}", "end" to "$now",
-                "step" to metricStep(minutes).toString(),
+                "query" to metricQuery(name, target.selector, step.toInt()),
+                "start" to "${from.epochSecond}", "end" to "${to.epochSecond}",
+                "step" to step.toString(),
             ), base))
             // The first source with data is the one that has the metric.
             val series = response.obj?.get("data").obj?.objects("result").orEmpty().mapNotNull { s ->

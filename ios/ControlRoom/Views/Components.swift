@@ -33,6 +33,22 @@ struct ProblemBanner: View {
     }
 }
 
+/// Scaleway's open incidents in the regions of what the keys see; each opens
+/// its page on the status site.
+struct IncidentBanners: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ForEach(model.incidents, id: \.self) { incident in
+            Link(destination: URL(string: incident.url) ?? StatusPage.page) {
+                Label("Scaleway: \(incident.name) (\(incident.status))", systemImage: "exclamationmark.octagon")
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
 /// A block of shell commands with a Copy button. On a Mac with the same Apple
 /// account, the copied text can be pasted straight into Terminal.
 struct CommandBlock: View {
@@ -64,24 +80,23 @@ struct CommandBlock: View {
     }
 }
 
-/// From 15 minutes to 30 days: the period of a logs or metrics screen. What a
-/// long period shows depends on how long Cockpit keeps the data. With
-/// `custom`, a last segment picks `PeriodPicker.custom`: dates of one's own.
+/// The period of a logs or metrics screen: a preset from 15 minutes to 30
+/// days, or (the calendar segment) dates of one's own.
 struct PeriodPicker: View {
-    static let custom = 0
-    @Binding var minutes: Int
-    var custom = false
-    private static let ranges = [(label: "15m", minutes: 15), (label: "1h", minutes: 60), (label: "24h", minutes: 1440),
-                                 (label: "7d", minutes: 10080), (label: "30d", minutes: 43200)]
+    @Binding var period: Period
 
     var body: some View {
-        Picker("Period", selection: $minutes) {
-            ForEach(Self.ranges, id: \.minutes) { Text($0.label).tag($0.minutes) }
-            if custom { Image(systemName: "calendar").accessibilityLabel("Custom").tag(Self.custom) }
+        Picker("Period", selection: Binding(get: { period.minutes }, set: { period.select($0) })) {
+            ForEach(Period.presets, id: \.minutes) { Text($0.label).tag($0.minutes) }
+            Image(systemName: "calendar").accessibilityLabel("Custom").tag(Period.custom)
         }
         .pickerStyle(.segmented)
         .listRowBackground(Color.clear)
         .listRowInsets(EdgeInsets())
+        if period.isCustom {
+            DatePicker("From", selection: $period.from, in: ...period.to)
+            DatePicker("To", selection: $period.to, in: period.from...max(period.from, Date()))
+        }
     }
 }
 
