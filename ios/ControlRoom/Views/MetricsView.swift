@@ -68,6 +68,7 @@ struct MetricsView: View {
         do {
             result = try await model.withKeys(resource.keyIDs) { try await $0.metricNames(target: target, from: from, to: to) }
         } catch {
+            if error is CancellationError { return }
             failure = Problem(error, text: cockpitFailure(error))
         }
     }
@@ -125,6 +126,7 @@ private struct MetricCard: View {
             do {
                 series = try await loadSeries(model, kind: kind, id: id, name: name, period: period)
             } catch {
+                if error is CancellationError { return }
                 failure = Problem(error, text: cockpitFailure(error))
             }
         }
@@ -215,6 +217,7 @@ struct MetricChartView: View {
         do {
             series = try await loadSeries(model, kind: kind, id: id, name: name, period: period)
         } catch {
+            if error is CancellationError { return }
             failure = Problem(error, text: cockpitFailure(error))
         }
     }

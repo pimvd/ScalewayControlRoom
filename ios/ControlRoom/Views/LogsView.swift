@@ -95,6 +95,7 @@ struct LogsView: View {
                 try await $0.logs(target: target, from: from, to: to, levels: levels)
             }
         } catch {
+            if error is CancellationError { return }
             failure = Problem(error, text: cockpitFailure(error))
         }
     }

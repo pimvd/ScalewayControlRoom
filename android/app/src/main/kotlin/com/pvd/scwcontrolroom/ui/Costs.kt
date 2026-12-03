@@ -35,6 +35,7 @@ import com.pvd.scwcontrolroom.kit.sum
 import com.pvd.scwcontrolroom.kit.total
 import com.pvd.scwcontrolroom.kit.uniqueOrganizations
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -118,6 +119,7 @@ fun CostsScreen() {
             } catch (error: ActivityNotFoundException) {
                 invoiceProblem = Problem("No app on this phone opens PDF files.")
             } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 invoiceProblem = Problem.of(error, "Could not open the invoice: ${error.message}")
             } finally {
                 openingInvoice = null

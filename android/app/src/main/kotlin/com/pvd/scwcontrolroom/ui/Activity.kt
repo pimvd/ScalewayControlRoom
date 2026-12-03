@@ -1,5 +1,6 @@
 package com.pvd.scwcontrolroom.ui
 
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +50,7 @@ fun ActivityScreen(kind: LogKind, id: String) {
                 "This key may not read Audit Trail. Give its application the AuditTrailReadOnly permission set, at organization level."
             } else null)
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error)
         }
     }
@@ -97,6 +99,7 @@ fun DatabaseBackups(region: Region, instanceID: String, keyIDs: List<String>) {
         try {
             backups = model.withKeys(keyIDs) { it.databaseBackups(region, instanceID) }
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error)
         }
     }

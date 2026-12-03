@@ -57,6 +57,7 @@ struct ActivityView: View {
         } catch let error as APIError where error.isForbidden {
             failure = Problem(error, text: "This key may not read Audit Trail. Give its application the AuditTrailReadOnly permission set, at organization level.")
         } catch {
+            if error is CancellationError { return }
             failure = Problem(error)
         }
     }
@@ -91,6 +92,7 @@ struct DatabaseBackupsSection: View {
             do {
                 backups = try await model.withKeys(keyIDs) { try await $0.databaseBackups(region: region, instanceID: instanceID) }
             } catch {
+                if error is CancellationError { return }
                 failure = Problem(error)
             }
         }

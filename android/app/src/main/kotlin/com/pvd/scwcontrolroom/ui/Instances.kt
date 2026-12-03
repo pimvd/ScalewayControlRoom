@@ -53,6 +53,7 @@ import com.pvd.scwcontrolroom.model.Confirmation
 import com.pvd.scwcontrolroom.model.appPrefs
 import com.pvd.scwcontrolroom.model.confirmOwner
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -160,6 +161,7 @@ fun InstanceDetailScreen(id: String) {
                     }
                 }
             } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 failure = Problem.of(error)
             } finally {
                 pending = null
