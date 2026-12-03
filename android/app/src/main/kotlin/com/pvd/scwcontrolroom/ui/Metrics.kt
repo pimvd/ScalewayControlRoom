@@ -1,5 +1,6 @@
 package com.pvd.scwcontrolroom.ui
 
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +62,7 @@ fun MetricsScreen(kind: LogKind, id: String) {
             val (from, to) = period.window()
             result = model.withKeys(resource.keyIDs) { it.metricNames(target, from, to) }
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error, cockpitFailure(error))
         }
     }
@@ -121,6 +123,7 @@ private fun MetricCard(kind: LogKind, id: String, name: String, period: Period, 
         try {
             series = loadSeries(model, kind, id, name, period)
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error, cockpitFailure(error))
         }
     }
@@ -156,6 +159,7 @@ fun MetricChartScreen(kind: LogKind, id: String, name: String) {
         try {
             series = loadSeries(model, kind, id, name, period)
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error, cockpitFailure(error))
         }
     }

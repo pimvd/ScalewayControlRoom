@@ -257,6 +257,8 @@ final class AppModel {
             switch result {
             case .success(let found): items += found
             case .failure(let error):
+                // Cancelled with the refresh that asked: nothing went wrong.
+                if error is CancellationError { continue }
                 let apiError = error as? APIError
                 // A region without the product, or a key that may not see it
                 // (where asked), is simply empty.

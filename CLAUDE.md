@@ -104,6 +104,9 @@ same split as iOS:
   (method, URL, status, body; the key is a header, so not in it), carried by
   `Problem` to the screens: double-tapping an error banner shows it, with a
   Copy button; an action's alert has a "Scaleway's answer" button.
+  A load that is cancelled (its screen reloaded or closed; iOS turns
+  URLSession's cancelled into `CancellationError`, Android rethrows
+  `CancellationException`) is never shown as an error.
 - Several keys may see the same resource; it is listed once, and actions try
   each key that sees it until one is allowed (401/403 moves on to the next).
 - Costs are fetched once per organization ID, so two keys for one

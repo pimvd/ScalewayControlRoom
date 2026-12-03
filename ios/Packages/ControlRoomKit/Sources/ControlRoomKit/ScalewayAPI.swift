@@ -13,8 +13,14 @@ public struct URLSessionTransport: HTTPTransport {
     public init() {}
 
     public func send(_ request: URLRequest) async throws -> (Data, Int) {
-        let (data, response) = try await URLSession.shared.data(for: request)
-        return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch let error as URLError where error.code == .cancelled {
+            // The task that asked was cancelled (its screen reloaded or
+            // closed): that is not a failure to show.
+            throw CancellationError()
+        }
     }
 }
 

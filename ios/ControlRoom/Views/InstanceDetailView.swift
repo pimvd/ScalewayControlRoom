@@ -110,6 +110,7 @@ struct InstanceDetailView: View {
                 try await model.act(listed, action)
                 noteSuccess(listed)
             } catch {
+                if error is CancellationError { return }
                 failure = Problem(error)
             }
         }
@@ -125,6 +126,7 @@ struct InstanceDetailView: View {
         } catch let error as LAError where [LAError.Code.userCancel, .appCancel, .systemCancel].contains(error.code) {
             return false
         } catch {
+            if error is CancellationError { return false }
             failure = Problem(error)
             return false
         }

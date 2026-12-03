@@ -44,6 +44,7 @@ import com.pvd.scwcontrolroom.kit.runID
 import com.pvd.scwcontrolroom.kit.runSummary
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -71,6 +72,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
                 runs = loaded
                 failure = null
             } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 failure = Problem.of(error)
             }
             if (runs?.any { it.isActive } != true) break
@@ -108,6 +110,7 @@ fun JobRuns(listed: Listed<ServerlessApp>) {
                             model.withKeys(listed.keyIDs) { it.startJob(job.region, job.id) }
                             reloads += 1
                         } catch (error: Exception) {
+                            if (error is CancellationException) throw error
                             failure = Problem.of(error)
                         } finally {
                             starting = false
@@ -173,6 +176,7 @@ fun JobRunScreen(jobID: String, runID: String) {
             run = loaded
             failure = null
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error)
         }
     }
@@ -230,6 +234,7 @@ fun JobRunScreen(jobID: String, runID: String) {
                             model.withKeys(listed.keyIDs) { it.stopJobRun(job.region, runID) }
                             load()
                         } catch (error: Exception) {
+                            if (error is CancellationException) throw error
                             failure = Problem.of(error)
                         } finally {
                             stopping = false
@@ -294,6 +299,7 @@ fun FunctionRun(listed: Listed<ServerlessApp>) {
                             response = model.withKeys(listed.keyIDs) { it.call(function.endpoint) }
                             failure = null
                         } catch (error: Exception) {
+                            if (error is CancellationException) throw error
                             failure = Problem.of(error)
                         } finally {
                             calling = false

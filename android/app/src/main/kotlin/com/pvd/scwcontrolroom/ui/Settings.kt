@@ -59,6 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.ui.semantics.Role
 import com.pvd.scwcontrolroom.model.Links
 import com.pvd.scwcontrolroom.model.ProPlan
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -178,6 +179,7 @@ fun AddKeySheet(onDismiss: () -> Unit) {
                 model.add(key)
                 onDismiss()
             } catch (error: Exception) {
+                if (error is CancellationException) throw error
                 problem = "Could not save the key: ${error.message}"
             }
         } finally {

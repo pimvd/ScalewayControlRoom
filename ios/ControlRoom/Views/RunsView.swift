@@ -59,6 +59,7 @@ struct JobRunsSection: View {
             self.runs = runs
             failure = nil
         } catch {
+            if error is CancellationError { return }
             failure = Problem(error)
         }
     }
@@ -72,6 +73,7 @@ struct JobRunsSection: View {
                 try await model.withKeys(listed.keyIDs) { try await $0.startJob(region: job.region, jobID: job.id) }
                 reloads += 1
             } catch {
+                if error is CancellationError { return }
                 failure = Problem(error)
             }
         }
@@ -214,6 +216,7 @@ struct JobRunView: View {
             self.run = run
             failure = nil
         } catch {
+            if error is CancellationError { return }
             failure = Problem(error)
         }
     }
@@ -228,6 +231,7 @@ struct JobRunView: View {
                 try await model.withKeys(listed.keyIDs) { try await $0.stopJobRun(region: job.region, id: runID) }
                 await load(listed)
             } catch {
+                if error is CancellationError { return }
                 failure = Problem(error)
             }
         }
@@ -299,6 +303,7 @@ struct FunctionRunSection: View {
                 response = try await model.withKeys(keyIDs) { try await $0.call(endpoint: endpoint) }
                 failure = nil
             } catch {
+                if error is CancellationError { return }
                 failure = Problem(error)
             }
         }

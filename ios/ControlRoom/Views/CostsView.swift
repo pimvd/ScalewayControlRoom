@@ -138,6 +138,7 @@ struct CostsView: View {
                 try file.data.write(to: url)
                 invoicePreview = url
             } catch {
+                if error is CancellationError { return }
                 invoiceProblem = Problem(error, text: "Could not open the invoice: \(error.localizedDescription)")
             }
         }
@@ -164,19 +165,19 @@ struct CostsView: View {
         defer { loading = false }
         let period = self.period
         let withInvoices = isPro
-        results = await withTaskGroup(of: CostResult.self) { group in
+        let loaded = await withTaskGroup(of: CostResult.self) { group in
             for key in uniqueOrganizations(model.keys) {
                 group.addTask {
                     let api = client(for: key)
                     var result: CostResult
                     do { result = CostResult(key: key, costs: try await api.costs(period: period)) }
-                    catch { result = CostResult(key: key, error: Problem(error)) }
+                    catch { result = CostResult(key: key, error: error is CancellationError ? nil : Problem(error)) }
                     if withInvoices {
                         do { result.invoices = try await api.invoices() }
                         catch let error as APIError where error.isForbidden {
                             result.invoicesError = Problem(error, text: "This key may not read invoices. Add BillingReadOnly to its policy.")
                         } catch {
-                            result.invoicesError = Problem(error)
+                            result.invoicesError = error is CancellationError ? nil : Problem(error)
                         }
                     }
                     return result
@@ -186,5 +187,8 @@ struct CostsView: View {
             for await result in group { all.append(result) }
             return all.sorted { $0.key.label < $1.key.label }
         }
+        // Reloaded or left: keep what is shown.
+        guard !Task.isCancelled else { return }
+        results = loaded
     }
 }

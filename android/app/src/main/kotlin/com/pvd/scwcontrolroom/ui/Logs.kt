@@ -1,5 +1,6 @@
 package com.pvd.scwcontrolroom.ui
 
+import kotlinx.coroutines.CancellationException
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
@@ -73,6 +74,7 @@ fun LogsScreen(kind: LogKind, id: String) {
         try {
             result = model.withKeys(resource.keyIDs) { it.logs(target, start, end, levels) }
         } catch (error: Exception) {
+            if (error is CancellationException) throw error
             failure = Problem.of(error, cockpitFailure(error))
         } finally {
             loading = false
